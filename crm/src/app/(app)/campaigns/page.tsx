@@ -13,14 +13,20 @@ export default async function CampaignsPage() {
 
   // How many contacts each tag actually carries, so the picker can say so
   // rather than making someone select a tag to find out it is empty.
-  const { data: links } = await supabase
-    .from('entity_tags')
-    .select('tag_id')
-    .eq('entity_type', 'contact')
-
+  // Read in pages: a single select stops at the API's 1,000 row cap, which
+  // left the newest tags counted as empty and hidden from the picker.
   const counts = new Map<string, number>()
-  for (const l of (links ?? []) as Array<{ tag_id: string }>) {
-    counts.set(l.tag_id, (counts.get(l.tag_id) ?? 0) + 1)
+  const PAGE = 1000
+  for (let from = 0; ; from += PAGE) {
+    const { data: links } = await supabase
+      .from('entity_tags')
+      .select('tag_id')
+      .eq('entity_type', 'contact')
+      .order('id')
+      .range(from, from + PAGE - 1)
+    const rows = (links ?? []) as Array<{ tag_id: string }>
+    for (const l of rows) counts.set(l.tag_id, (counts.get(l.tag_id) ?? 0) + 1)
+    if (rows.length < PAGE) break
   }
 
   return (
