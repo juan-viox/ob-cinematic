@@ -1,7 +1,7 @@
 -- OccasionsBox CRM — complete schema and catalogue, in one file.
 --
 -- Paste this whole file into the Supabase SQL Editor of a NEW, EMPTY project
--- and run it once. It is the 10 migrations in supabase/migrations/ followed by
+-- and run it once. It is the 17 migrations in supabase/migrations/ followed by
 -- the catalogue seed in supabase/seed/, concatenated in their required order.
 --
 -- Do NOT run this against a project that already has the CRM schema: section 1
@@ -1657,6 +1657,56 @@ END $$;
 
 
 -- ═══════════════════════════════════════════════════════════════
+-- migrations/008_sms.sql
+-- ═══════════════════════════════════════════════════════════════
+
+-- ═══════════════════════════════════════════
+-- 008. Texting customers about their orders
+--
+-- Two things the code cannot do without:
+--   1. somewhere to record that a customer asked us to stop texting, which
+--      carriers and the law both require us to honour;
+--   2. 'sms' as an activity type, so every message we send is on the
+--      contact's timeline next to the calls and the emails.
+-- ═══════════════════════════════════════════
+
+-- 1. Opt-out. Default false: a customer who gave us their number at checkout
+--    has not opted out, they simply have not opted out yet. Set true the
+--    moment they reply STOP, and never send again until they reply START.
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS sms_opt_out boolean NOT NULL DEFAULT false;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS sms_opt_out_at timestamptz;
+
+-- A number can reach us before it is attached to any contact (someone texts
+-- STOP from a number we have never written to). Keep those refusals too, and
+-- check both before sending.
+CREATE TABLE IF NOT EXISTS sms_opt_outs (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  phone text NOT NULL,
+  reason text,
+  created_at timestamptz DEFAULT now(),
+  UNIQUE(organization_id, phone)
+);
+CREATE INDEX IF NOT EXISTS idx_sms_opt_outs_org_phone ON sms_opt_outs(organization_id, phone);
+
+ALTER TABLE sms_opt_outs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS sms_opt_outs_member_read ON sms_opt_outs;
+CREATE POLICY sms_opt_outs_member_read ON sms_opt_outs
+  FOR SELECT USING (organization_id = get_user_org_id());
+
+DROP POLICY IF EXISTS sms_opt_outs_member_write ON sms_opt_outs;
+CREATE POLICY sms_opt_outs_member_write ON sms_opt_outs
+  FOR ALL USING (organization_id = get_user_org_id())
+  WITH CHECK (organization_id = get_user_org_id());
+
+-- 2. 'sms' joins the activity types, so a text shows on the timeline.
+ALTER TABLE activities DROP CONSTRAINT IF EXISTS activities_type_check;
+ALTER TABLE activities ADD CONSTRAINT activities_type_check
+  CHECK (type IN ('call', 'email', 'meeting', 'task', 'note', 'voice_agent', 'form_submission', 'sms'));
+
+
+-- ═══════════════════════════════════════════════════════════════
 -- migrations/009_rls_initplan_and_indexes.sql
 -- ═══════════════════════════════════════════════════════════════
 
@@ -1801,6 +1851,234 @@ COMMENT ON COLUMN order_items.card IS
 COMMENT ON COLUMN order_items.card_message IS
   'What the buyer asked to be handwritten inside the card. Null or empty means the card speaks for itself.';
 
+-- Processing and handling, charged on every order whatever the buyer pays
+-- with. It is its own column rather than folded into the total because the
+-- books need to tell the sale apart from the cost of taking the money: the
+-- line items are revenue, this is a pass-through that lands straight back
+-- with the processor.
+--
+-- orders already carries subtotal, discount_amount, shipping_amount and
+-- tax_amount beside total, so this sits with them and defaults to zero for
+-- every order placed before the shop charged it.
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS handling_amount numeric(12,2) NOT NULL DEFAULT 0;
+
+COMMENT ON COLUMN orders.handling_amount IS
+  'Processing and handling charged on the order. Uniform across payment methods, so it is a handling fee and not a card surcharge. Zero on orders placed before the shop charged it.';
+
+
+-- ═══════════════════════════════════════════════════════════════
+-- migrations/011_invoice_tax_rate_precision.sql
+-- ═══════════════════════════════════════════════════════════════
+
+-- NJ sales tax is 6.625%; numeric(5,2) rounded it to 6.63 on the invoice
+-- while the tax amount stayed exact. Three decimals hold every US rate.
+-- Applied to the live project on 19 September 2026.
+ALTER TABLE invoices ALTER COLUMN tax_rate TYPE numeric(6,3);
+
+
+-- ═══════════════════════════════════════════════════════════════
+-- migrations/012_product_shipping.sql
+-- ═══════════════════════════════════════════════════════════════
+
+-- Packed weight and carton size, so a label can be bought for a box.
+--
+-- ShipStation (and every other carrier API) refuses to rate a shipment
+-- without a weight. Nothing in the catalogue recorded one, which is the
+-- single thing standing between the CRM and a real shipping integration.
+--
+-- Deliberately nullable rather than defaulted to zero. NULL means "nobody
+-- has put this box on a scale yet", which is a different and far more
+-- useful fact than "this box weighs nothing". The push to ShipStation can
+-- then refuse a box it cannot rate, and say which one, instead of handing
+-- a carrier a 0 lb parcel and getting a nonsense price back.
+--
+-- Weight is stored in whole ounces: it is the smallest unit any US carrier
+-- prices on, it avoids carrying a float through the rating call, and both
+-- pounds and grams convert out of it cleanly. Dimensions are inches, which
+-- is what the carton is printed in and what ShipStation expects.
+
+ALTER TABLE products ADD COLUMN IF NOT EXISTS ship_weight_oz integer;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS ship_length_in numeric(6,2);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS ship_width_in numeric(6,2);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS ship_height_in numeric(6,2);
+
+-- A typo of 5000 lb or a negative measurement is a data-entry slip, not a
+-- parcel. Catch it at the column rather than at the carrier.
+ALTER TABLE products DROP CONSTRAINT IF EXISTS products_ship_weight_check;
+ALTER TABLE products ADD CONSTRAINT products_ship_weight_check
+  CHECK (ship_weight_oz IS NULL OR (ship_weight_oz > 0 AND ship_weight_oz <= 80000));
+
+ALTER TABLE products DROP CONSTRAINT IF EXISTS products_ship_dimensions_check;
+ALTER TABLE products ADD CONSTRAINT products_ship_dimensions_check
+  CHECK (
+    (ship_length_in IS NULL OR (ship_length_in > 0 AND ship_length_in <= 200))
+    AND (ship_width_in IS NULL OR (ship_width_in > 0 AND ship_width_in <= 200))
+    AND (ship_height_in IS NULL OR (ship_height_in > 0 AND ship_height_in <= 200))
+  );
+
+COMMENT ON COLUMN products.ship_weight_oz IS
+  'Packed weight in whole ounces, box and filler included. NULL until someone weighs it.';
+COMMENT ON COLUMN products.ship_length_in IS 'Outer carton length in inches.';
+COMMENT ON COLUMN products.ship_width_in IS 'Outer carton width in inches.';
+COMMENT ON COLUMN products.ship_height_in IS 'Outer carton height in inches.';
+
+
+-- ═══════════════════════════════════════════════════════════════
+-- migrations/013_email_campaigns.sql
+-- ═══════════════════════════════════════════════════════════════
+
+-- Bulk outreach: the opt-out that has to exist before the first send.
+--
+-- CAN-SPAM requires every commercial email to carry a working unsubscribe.
+-- Texting already had sms_opt_out; email had nothing, because until now the
+-- CRM only ever sent one message to one person who had asked for it.
+--
+-- The token is per-contact and random rather than the contact's id, so an
+-- unsubscribe link cannot be walked: knowing one recipient's link tells you
+-- nothing about anyone else's, and the public route can take the token alone
+-- without ever exposing an internal id in an email that gets forwarded.
+
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS email_opt_out boolean NOT NULL DEFAULT false;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS email_opt_out_at timestamptz;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS unsubscribe_token text
+  NOT NULL DEFAULT encode(extensions.gen_random_bytes(18), 'hex');
+
+-- A volatile default is evaluated per row, so contacts that already existed
+-- each get their own token rather than sharing one.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_unsubscribe_token
+  ON contacts(unsubscribe_token);
+
+-- Finding everyone carrying a tag is the query a campaign runs; the existing
+-- index only helps the other direction (all tags on one entity).
+CREATE INDEX IF NOT EXISTS idx_entity_tags_tag ON entity_tags(tag_id, entity_type);
+
+COMMENT ON COLUMN contacts.email_opt_out IS
+  'Set when this contact used an unsubscribe link. Campaigns must never send to a true.';
+COMMENT ON COLUMN contacts.unsubscribe_token IS
+  'Random per-contact secret for the public unsubscribe link. Never an internal id.';
+
+
+-- ═══════════════════════════════════════════════════════════════
+-- migrations/014_order_alerts.sql
+-- ═══════════════════════════════════════════════════════════════
+
+-- Alerts for things that arrive on their own: orders, inquiries, bookings,
+-- calls Olivia took.
+--
+-- The notifications table already existed, along with the bell that reads it.
+-- Nothing had ever written to it, so the CHECK on `type` only listed the seven
+-- kinds somebody imagined in advance. An insert of 'new_order' was rejected
+-- outright, which is the sort of failure that looks like "alerts don't work"
+-- rather than "one constraint is too narrow".
+
+ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
+
+ALTER TABLE notifications ADD CONSTRAINT notifications_type_check
+  CHECK (type IN (
+    -- the original seven
+    'deal_won', 'deal_lost', 'new_lead', 'task_due', 'mention', 'assignment', 'system',
+    -- things that arrive without anybody doing anything
+    'new_order', 'new_booking', 'voice_call'
+  ));
+
+-- The unread badge counts across the whole org and the banner counts orders
+-- still sitting at 'new', so both run on every page load. Neither is slow
+-- today, and both get slower every week that orders accumulate.
+CREATE INDEX IF NOT EXISTS idx_notifications_unread
+  ON notifications(user_id, created_at DESC)
+  WHERE is_read = false;
+
+CREATE INDEX IF NOT EXISTS idx_orders_awaiting
+  ON orders(organization_id, created_at DESC)
+  WHERE fulfillment_status = 'new';
+
+
+-- ═══════════════════════════════════════════════════════════════
+-- migrations/015_order_sms_consent.sql
+-- ═══════════════════════════════════════════════════════════════
+
+-- Whether the buyer ticked "Text me order updates" at checkout.
+--
+-- The phone number on an order comes from PayPal or Stripe, which collect it
+-- for their own reasons. Having a number is not permission to text it: US
+-- carriers require a recorded opt-in for A2P 10DLC traffic, and so does the
+-- TCPA. Every order text checks this column, so an order placed without the
+-- box ticked is never texted, however the text is triggered.
+--
+-- Defaults to false, so every order placed before the checkbox existed stays
+-- untexted.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS sms_consent boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS sms_consent_at timestamptz;
+
+
+-- ═══════════════════════════════════════════════════════════════
+-- migrations/016_scheduled_campaigns.sql
+-- ═══════════════════════════════════════════════════════════════
+
+-- Campaigns scheduled for later.
+--
+-- A wave that has to be sent by hand on the right day is a wave that gets
+-- forgotten. This lets someone queue every wave in one sitting, each with its
+-- own tag and date, and have the CRM send it when the time comes.
+--
+-- The row keeps its own copy of the subject and body, not a template id:
+-- what was tested and scheduled is what goes out, even if the template is
+-- edited afterwards.
+--
+-- The cron at /api/v1/cron/campaigns does the sending. It sends in the same
+-- batches as the Campaigns screen and records how far it got in next_offset,
+-- so a run that stops halfway is resumed by the next one rather than
+-- starting over and writing to people twice.
+
+CREATE TABLE IF NOT EXISTS scheduled_campaigns (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  tag_id uuid NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  -- The tag's name when it was scheduled, so the list still reads correctly
+  -- if the tag is renamed.
+  tag_name text NOT NULL,
+  subject text NOT NULL,
+  body text NOT NULL,
+  send_at timestamptz NOT NULL,
+  status text NOT NULL DEFAULT 'scheduled'
+    CHECK (status IN ('scheduled', 'sending', 'sent', 'failed', 'canceled')),
+  -- Where the unsubscribe links point. Taken from the screen it was scheduled
+  -- on, because a cron request does not arrive on the CRM's public host.
+  origin text NOT NULL,
+  next_offset integer NOT NULL DEFAULT 0,
+  sent_count integer NOT NULL DEFAULT 0,
+  failed_count integer NOT NULL DEFAULT 0,
+  last_error text,
+  -- Set by the run that is sending it. A run that dies leaves it behind; the
+  -- next run takes over once it is a few minutes old.
+  claimed_at timestamptz,
+  started_at timestamptz,
+  finished_at timestamptz,
+  created_by uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- The cron's only question: what is due and not finished.
+CREATE INDEX IF NOT EXISTS idx_scheduled_campaigns_due
+  ON scheduled_campaigns(send_at)
+  WHERE status IN ('scheduled', 'sending');
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_campaigns_org
+  ON scheduled_campaigns(organization_id, send_at DESC);
+
+-- Reads only. Every write goes through the API, which checks the message
+-- before it is queued and is the only thing allowed to send.
+ALTER TABLE scheduled_campaigns ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS scheduled_campaigns_select ON scheduled_campaigns;
+CREATE POLICY scheduled_campaigns_select ON scheduled_campaigns FOR SELECT
+  USING (organization_id = get_user_org_id());
+
+COMMENT ON TABLE scheduled_campaigns IS
+  'Campaign sends queued for a future time. Sent by the /api/v1/cron/campaigns cron.';
+
 
 -- ═══════════════════════════════════════════════════════════════
 -- seed/occasionsbox_catalogue.sql
@@ -1834,7 +2112,7 @@ WHERE NOT EXISTS (SELECT 1 FROM deal_stages WHERE organization_id = (SELECT id F
 
 -- ── Boxes on sale in the shop ──────────────────────────────────────────
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-love-you', 'love-you', 'box', 'Love You', 'Indulge in a delightful journey of sensory delights with this curated assortment, designed to pamper and uplift your spirit. Embark on a sensory journey on a serene evening illuminated by the soft glow of a P.F. Candle Co. Soy Candle, filling the air with the intoxicating fragrance of Sunbloom. Enhance the ambiance with OB Mini signature matches, igniting tranquility while capturing your thoughts with OB’s gold ballpoint pen in the Ramona & Ruth Soft Blush Slim Notebook. Carry all of your essentials including your keys with the Twin Sparrow "Love You" Script Keychain and complete the experience by indulging in Vinoos Vegan Wine Gummies, a guilt-free delight, adding opulence to your everyday rituals. Discover a harmonious blend of style, substance, and sweetness in this refined ensemble.', 150.00, 'each', NULL, '/assets/img/OB0_7441-750w.jpg', '["Leather Wristlet | Camel color","Twin Sparrow | “Love You” Script Keychain","Ramona & Ruth | Soft Blush Slim Notebook","Vinoos | 100% Vegan | The wine gummies are suitable for vegetarians and vegans and without artificial colors. They are free of alcohol, gluten, fat, nuts, gelatine and lactose. 13 units","P.F. Candle Co. | Soy Candle | 7.2 oz | Sunbloom scent","OB | Mini signature matches - white tip","OB | Gold ballpoint pen","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['celebration']::text[], NULL, 10, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-love-you', 'love-you', 'box', 'Love You', 'The one to send when the words matter more than the occasion. A camel leather wristlet and a script keychain to carry, a blush notebook and a gold pen to write in, and a soy candle for the evening it gets opened.', 150.00, 'each', NULL, '/assets/img/OB0_7441-750w.jpg', '["Leather Wristlet | Camel color","Twin Sparrow | “Love You” Script Keychain","Ramona & Ruth | Soft Blush Slim Notebook","Vinoos | 100% Vegan | The wine gummies are suitable for vegetarians and vegans and without artificial colors. They are free of alcohol, gluten, fat, nuts, gelatine and lactose. 13 units","P.F. Candle Co. | Soy Candle | 7.2 oz | Sunbloom scent","OB | Mini signature matches - white tip","OB | Gold ballpoint pen","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['celebration']::text[], NULL, 10, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1842,7 +2120,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-peaches-cream', 'peaches-cream', 'box', 'Peaches & Cream', 'Experience bliss with our curated selection, designed to elevate your daily routines. Wrap yourself in luxury with our Hand-Loomed Turkish Towel. Sip your favorite brew on-the-go with the Uber Star Reusable Glass Travel Coffee Cup. Pamper your skin with the Fee Sea Sponge for a radiant glow. Of course, don’t forget to set the mood with the Candlefolk Gold Travel Candle''s Juniper & Mint scent and Indulge in Fruition Chocolate Works Vanilla Bean Toasted White Chocolate. Treat yourself or a loved one to this exquisite ensemble, igniting joy and serenity in every moment.', 132.00, 'each', NULL, '/assets/img/OB0_7537-750w.jpg', '["Towel | Hand-loomed Turkish hand or face towel | Coral and White","Uber Star | Reusable Glass Travel Coffee Cup | 12oz | Silicone Sleeve and Matching Lid in Blush Pink","OB Bath Sponge | Fee Sea Sponge","Candlefolk | Gold Travel Candle | Juniper & Mint | 4oz","Fruition Chocolate Works | Vanilla Bean Toasted White | Dominican Chocolate | 38% Cocoa","OB | Mimi Matches | Red Tip","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['selfcare', 'treats']::text[], NULL, 20, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-peaches-cream', 'peaches-cream', 'box', 'Peaches & Cream', 'Soft coral and blush from start to finish. A hand-loomed Turkish towel and a sea sponge for a long morning, a glass travel cup for the walk out of the door, and Dominican white chocolate for somewhere in between.', 132.00, 'each', NULL, '/assets/img/OB0_7537-750w.jpg', '["Towel | Hand-loomed Turkish hand or face towel | Coral and White","Uber Star | Reusable Glass Travel Coffee Cup | 12oz | Silicone Sleeve and Matching Lid in Blush Pink","OB Bath Sponge | Fee Sea Sponge","Candlefolk | Gold Travel Candle | Juniper & Mint | 4oz","Fruition Chocolate Works | Vanilla Bean Toasted White | Dominican Chocolate | 38% Cocoa","OB | Mimi Matches | Red Tip","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['selfcare', 'treats']::text[], NULL, 20, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1850,7 +2128,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-spa-weekend', 'spa-weekend', 'box', 'Spa Weekend', 'Indulge in luxury with this curated assortment of luxury. Wrap yourself in comfort with our Hand-Loomed Turkish Towel, while Long Wknd Body Wash Soap transforms your bath into a spa retreat. Illuminate your space with Candlefish No. 40 Gold Tin Soy Candle, and ignite joy with OB Mini Matches. Top this divine adventure by savoring Lady Joseph''s Handcrafted Lemon Curd Biscuits. Elevate your gifting with our exquisite ensemble, designed to delight the senses and warm the heart.', 120.00, 'each', NULL, '/assets/img/OB0_7721-750w.jpg', '["Towel | Hand-Loomed Hand or Face Turkish Towel | Lime and White color","Long Wknd | Body wash soap | Eucalyptus Mint","Candlefish | No. 40 Gold Tin Soy Candle 7.5 oz | 40-50 Hours Burn Time | Rose, Lavender, Leather notes.","OB Mini Matches | Green tip matches","Lady Joseph | Delicate Lemon Curd Biscuits | Hand crafted in Spain using only natural ingredients | 3.5oz","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['selfcare']::text[], 'Contains eucalyptus mint body wash and lemon curd biscuits.', 30, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-spa-weekend', 'spa-weekend', 'box', 'Spa Weekend', 'Two days off, boxed. A hand-loomed Turkish towel and eucalyptus mint body wash for the bath, a gold tin candle to light beside it, and lemon curd biscuits for afterwards.', 120.00, 'each', NULL, '/assets/img/OB0_7721-750w.jpg', '["Towel | Hand-Loomed Hand or Face Turkish Towel | Lime and White color","Long Wknd | Body wash soap | Eucalyptus Mint","Candlefish | No. 40 Gold Tin Soy Candle 7.5 oz | 40-50 Hours Burn Time | Rose, Lavender, Leather notes.","OB Mini Matches | Green tip matches","Lady Joseph | Delicate Lemon Curd Biscuits | Hand crafted in Spain using only natural ingredients | 3.5oz","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['selfcare']::text[], 'Contains eucalyptus mint body wash and lemon curd biscuits.', 30, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1858,7 +2136,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-coffee-lover', 'coffee-lover', 'box', 'Coffee Lover', 'Treat yourself or a loved one to this delightful ensemble of comfort and joy. An elevated curation of essentials for your daily rituals. Sip in style with The Katy Cup, keeping your Oliver Pluff & Co.''s Colonial Blend Coffee at the perfect temperature. Indulge in Fruition Chocolate Works'' 100% Dark Chocolate, pure cocoa from Dominican Republic and Peru. Add charm with Erin Flett''s Oatmeal Dandelion Linen Tea Towel and serve with elegance using Bali Harvest''s Round Teak Bowl and Wooden Spoon. As a final touch, set the tone with Benjamin Soap Co.''s Soy and Coconut Travel Candle in Cashmere scent. This curation is filled with elegance for the coffee lover.', 145.00, 'each', NULL, '/assets/img/OB0_7584-750w.jpg', '["The Katy Cup | Clear double insulated mug","Fruition Chocolate Works | 100% Dark Chocolate | Dominican & Peru | 100% Cocoa","Erin Flett | Oatmeal Dandelion Linen Tea Towel | 100% Linen","Oliver Pluff & Co. | Colonial Blend Coffee","Benjamin Soap Co. | Soy and Coconut Travel Candle | Cashmere Scent | 4 oz | 25 hour burn-time","Bali Harvest | Round Teak Bowl Wooden Spoon","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['treats', 'client']::text[], NULL, 40, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-coffee-lover', 'coffee-lover', 'box', 'Coffee Lover', 'For the person who measures the morning in cups. Colonial Blend coffee from Oliver Pluff, a clear double-insulated mug to drink it from, a teak bowl and spoon, and 100% dark chocolate for the cup that needs it.', 145.00, 'each', NULL, '/assets/img/OB0_7584-750w.jpg', '["The Katy Cup | Clear double insulated mug","Fruition Chocolate Works | 100% Dark Chocolate | Dominican & Peru | 100% Cocoa","Erin Flett | Oatmeal Dandelion Linen Tea Towel | 100% Linen","Oliver Pluff & Co. | Colonial Blend Coffee","Benjamin Soap Co. | Soy and Coconut Travel Candle | Cashmere Scent | 4 oz | 25 hour burn-time","Bali Harvest | Round Teak Bowl Wooden Spoon","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['treats', 'client']::text[], NULL, 40, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1882,7 +2160,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-hosts-delight', 'hosts-delight', 'box', 'Host''s Delight', 'You can never go wrong with a home-themed gift. Bring or send the perfect gift to your next birthday event or housewarming. Surprise your recipient with delicious organic tea and honey for that perfect warm and cozy feel. A decadent wooden chop or cheese board and some fabulous dishcloths that help reduce the use of paper towels. This is a gift you know they’ll use and LOVE! Colourways: Rose, Green.', 105.00, 'each', NULL, '/assets/img/0B0_5453-750w.jpg', '["Madeira Housewares | Teak-Edge Grain Chop Block S | 8” x 8” x 1.25”","OB x Beautea Studio | Organic Rose Mint Loose-leaf Tea","The Bee Box | Mini Specialty Honey Jar | 4 oz of pure honey USDA Certified Organic","Three Blue Birds Swedish Dishcloth | Sustainable, sturdy, and stylish dishcloths | Each cloth absorbs 20x its weight, replaces 17 rolls of paper towels | 70% cellulose (FSC-Certified). 30% organic cotton (FairTrade & GOTS) (2 count)","OB Coffee Scoop | Food grade 304 Stainless Steel Ground Coffee Measuring Spoon/Scoop with Bag Clip.","OB | Wooden Honey Dipper","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['hostess', 'client']::text[], NULL, 70, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-hosts-delight', 'hosts-delight', 'box', 'Host''s Delight', 'The thank-you for whoever had everyone over. A teak edge-grain chopping block, organic loose-leaf tea, and a jar of the Bee Box''s honey with a wooden dipper. Choose rose mint or chamomile. Colourways: Rose, Green.', 105.00, 'each', NULL, '/assets/img/0B0_5453-750w.jpg', '["Madeira Housewares | Teak-Edge Grain Chop Block S | 8” x 8” x 1.25”","OB x Beautea Studio | Organic Rose Mint Loose-leaf Tea","The Bee Box | Mini Specialty Honey Jar | 4 oz of pure honey USDA Certified Organic","Three Blue Birds Swedish Dishcloth | Sustainable, sturdy, and stylish dishcloths | Each cloth absorbs 20x its weight, replaces 17 rolls of paper towels | 70% cellulose (FSC-Certified). 30% organic cotton (FairTrade & GOTS) (2 count)","OB Coffee Scoop | Food grade 304 Stainless Steel Ground Coffee Measuring Spoon/Scoop with Bag Clip.","OB | Wooden Honey Dipper","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['hostess', 'client']::text[], NULL, 70, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1898,7 +2176,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-lemonade', 'lemonade', 'box', 'Lemonade', 'You can never go wrong with a home-themed gift. Bring or send the perfect gift to your next event or housewarming. Surprise your recipient with delicious organic tea or coffee for a perfect warm and cozy feel. A decadent wooden chop or cheese board and some fabulous dishcloths that help reduce the use of paper towels. This is a gift you know they’ll use and LOVE!', 120.00, 'each', NULL, '/assets/img/0B0_5827-750w.jpg', '["Madeira Housewares | Teak-Edge Grain Chop Block S | 8” x 8” x 1.25”","OB x Beautea Studio | Organic Lavender Earl Grey Loose-leaf Tea","Oliver Pluff & Co. | Mocha Java Ground Gourmet Coffee | makes 8 cups","Three Blue Birds Swedish Dishcloth | Sustainable, sturdy, and stylish dishcloths | Each cloth absorbs 20x its weight, replaces 17 rolls of paper towels | 70% cellulose (FSC-Certified). 30% organic cotton (FairTrade & GOTS) (2 count)","OB Coffee Scoop | Food grade 304 Stainless Steel Ground Coffee Measuring Spoon/Scoop with Bag Clip.","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['hostess', 'client']::text[], NULL, 90, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-lemonade', 'lemonade', 'box', 'Lemonade', 'For when life hands them a great deal at once. A teak edge-grain chopping block, lavender Earl Grey and Mocha Java coffee, and Swedish dishcloths that outlast seventeen rolls of paper towels.', 120.00, 'each', NULL, '/assets/img/0B0_5827-750w.jpg', '["Madeira Housewares | Teak-Edge Grain Chop Block S | 8” x 8” x 1.25”","OB x Beautea Studio | Organic Lavender Earl Grey Loose-leaf Tea","Oliver Pluff & Co. | Mocha Java Ground Gourmet Coffee | makes 8 cups","Three Blue Birds Swedish Dishcloth | Sustainable, sturdy, and stylish dishcloths | Each cloth absorbs 20x its weight, replaces 17 rolls of paper towels | 70% cellulose (FSC-Certified). 30% organic cotton (FairTrade & GOTS) (2 count)","OB Coffee Scoop | Food grade 304 Stainless Steel Ground Coffee Measuring Spoon/Scoop with Bag Clip.","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['hostess', 'client']::text[], NULL, 90, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1906,7 +2184,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-bright-side', 'bright-side', 'box', 'Bright Side', 'A cheerful assorted of goodies ready to bring “Sunshine” into any celebration! Help them shine style. This delightful curation makes the perfect gift for any event, including Mother’s Day, a birthday, housewarming, party and more!', 105.00, 'each', NULL, '/assets/img/0B0_5699-750w.jpg', '["Candlefish | No. 12 Yellow Tin with Embossed Lid (Yellow) | Soy Candle | Citrus Family with notes of Grapefruit, orange, lychee | Burn Time 40-50 hours | 7 oz","Fruition Chocolate Works | Brown Butter Milk Chocolate | Dominican Chocolate | 43% Cacao","OB by Beautea Studio | Wildflower Organic Facial Steam","OB Mini Matches | White tip matches | Keepsake OB Wooden Box | measures 10” x 10” x 4”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['celebration', 'selfcare']::text[], NULL, 100, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-bright-side', 'bright-side', 'box', 'Bright Side', 'Small and yellow and meant to land on a hard day. A yellow tin Candlefish candle, brown butter milk chocolate and a wildflower facial steam, which is a good deal of comfort for a small box.', 105.00, 'each', NULL, '/assets/img/0B0_5699-750w.jpg', '["Candlefish | No. 12 Yellow Tin with Embossed Lid (Yellow) | Soy Candle | Citrus Family with notes of Grapefruit, orange, lychee | Burn Time 40-50 hours | 7 oz","Fruition Chocolate Works | Brown Butter Milk Chocolate | Dominican Chocolate | 43% Cacao","OB by Beautea Studio | Wildflower Organic Facial Steam","OB Mini Matches | White tip matches | Keepsake OB Wooden Box | measures 10” x 10” x 4”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['celebration', 'selfcare']::text[], NULL, 100, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1914,7 +2192,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-cheers', 'cheers', 'box', 'Cheers', 'A cheerful assorted of goodies ready to transport them right into any celebration! Help them ‘Cheers’ in style. This delightful curation makes the perfect gift for any event, including a birthday, housewarming, party and more!', 145.00, 'each', NULL, '/assets/img/0B0_4910-750w.jpg', '["Viski | Faceted Crystal Champagne Glasses | Set of 2","Viski | Gold Double Hinged Corkscrew | This wine key features a double-hinged arm, five-turn worm and handle-integrated foil cutter - all plated in bona-fide 24-karat gold.","Candlefish | No. 40 Gold Tin Soy Candle 7.5 oz | 40-50 Hours Burn Time | Rose, Lavender, Leather notes.","Vinoos | 100% Vegan | The wine gummies are suitable for vegetarians and vegans and without artificial colors. They are free of alcohol, gluten, fat, nuts, gelatine and lactose. 13 uni","OB Mini Matches | Red tip matchesKeepsake OB Wooden Box | measures 10” x 10” x 4”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['celebration', 'client']::text[], NULL, 110, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-cheers', 'cheers', 'box', 'Cheers', 'For the promotion, the closing, the yes. Faceted crystal champagne glasses and a gold double-hinged corkscrew, a gold tin candle and wine gummies, in a keepsake wooden box.', 145.00, 'each', NULL, '/assets/img/0B0_4910-750w.jpg', '["Viski | Faceted Crystal Champagne Glasses | Set of 2","Viski | Gold Double Hinged Corkscrew | This wine key features a double-hinged arm, five-turn worm and handle-integrated foil cutter - all plated in bona-fide 24-karat gold.","Candlefish | No. 40 Gold Tin Soy Candle 7.5 oz | 40-50 Hours Burn Time | Rose, Lavender, Leather notes.","Vinoos | 100% Vegan | The wine gummies are suitable for vegetarians and vegans and without artificial colors. They are free of alcohol, gluten, fat, nuts, gelatine and lactose. 13 uni","OB Mini Matches | Red tip matchesKeepsake OB Wooden Box | measures 10” x 10” x 4”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['celebration', 'client']::text[], NULL, 110, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1946,7 +2224,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-the-valet', 'the-valet', 'box', 'The Valet', 'This curation says “Manly” in everyway…packed with an assortment of items we know he’ll love. From a leather valet tray he can use for his wallet, keys or jewelry, to a triple insulated stainless steel mug he can take anywhere, together with a lotion bar to keep his hands moisturized, and a cigar cutter he can use on those relaxing nights with friends; topped with some delicious mini chocolates he can enjoy all by himself. Surprise that special man for his birthday or to congratulate him on a special milestone.', 150.00, 'each', NULL, '/assets/img/_MG_1812-750w.jpg', '["EgorStore | Personalized leather valet tray, catchall tray, storage tray","BeyBerk International | Stainless Steel Guillotine Cigar Cutter with Pouch","Corkcicle | Triple Insulated Stainless Steel Travel Mug | 16 oz | Includes Clear Lid","Heathmade | | Mainly lotion bar 2 oz | Bayleaf, Tobaco and Lavender","TC Chocolate | Cardamon Krumkake 77% Dark Chocolate | 2 oz","Keepsake OB Wooden Box with lid | measures 10” x 10” x 4","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['forhim']::text[], NULL, 150, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-the-valet', 'the-valet', 'box', 'The Valet', 'For the top of the dresser and the drive in. A personalised leather valet tray for whatever comes out of his pockets, a triple-insulated travel mug, a stainless cigar cutter and 77% dark chocolate.', 150.00, 'each', NULL, '/assets/img/_MG_1812-750w.jpg', '["EgorStore | Personalized leather valet tray, catchall tray, storage tray","BeyBerk International | Stainless Steel Guillotine Cigar Cutter with Pouch","Corkcicle | Triple Insulated Stainless Steel Travel Mug | 16 oz | Includes Clear Lid","Heathmade | | Mainly lotion bar 2 oz | Bayleaf, Tobaco and Lavender","TC Chocolate | Cardamon Krumkake 77% Dark Chocolate | 2 oz","Keepsake OB Wooden Box with lid | measures 10” x 10” x 4","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['forhim']::text[], NULL, 150, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1962,7 +2240,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-uncorked', 'uncorked', 'box', 'Uncorked', 'Because there’s always time to Celebrate! This elegant curation will make a statement no matter the Occasion. Perfect for a birthday or any special milestone.', 120.00, 'each', NULL, '/assets/img/0B0_2489-750w.jpg', '["Candlefish | No. 67 Molded Metal | 7 oz Soy Candle | Fragrance: Bergamot, Lemon, Ylang | 45 hours burn time","Viski | Belmont: Gold Plated Signature Corkscrew | This wine key features a double-hinged arm, five-turn worm and handle-integrated foil cutter - all plated in bona-fide 24-karat gold.","Lifetime Leather Co. | Leather Coasters (set of 4) | Black","Dick Taylor Craft Chocolate | Fleur De Sel 73% Dark Chocolate | 2 oz","Keepsake OB Wooden Box | measures 10” x 10” x 4”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['celebration', 'client']::text[], NULL, 170, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-uncorked', 'uncorked', 'box', 'Uncorked', 'Four things and a bottle, which is all an evening really needs. A gold-plated signature corkscrew, leather coasters, a moulded metal Candlefish candle and fleur de sel dark chocolate.', 120.00, 'each', NULL, '/assets/img/0B0_2489-750w.jpg', '["Candlefish | No. 67 Molded Metal | 7 oz Soy Candle | Fragrance: Bergamot, Lemon, Ylang | 45 hours burn time","Viski | Belmont: Gold Plated Signature Corkscrew | This wine key features a double-hinged arm, five-turn worm and handle-integrated foil cutter - all plated in bona-fide 24-karat gold.","Lifetime Leather Co. | Leather Coasters (set of 4) | Black","Dick Taylor Craft Chocolate | Fleur De Sel 73% Dark Chocolate | 2 oz","Keepsake OB Wooden Box | measures 10” x 10” x 4”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['celebration', 'client']::text[], NULL, 170, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1970,7 +2248,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-the-wind-down', 'the-wind-down', 'box', 'The Wind Down', 'Give him the perfect reason to sit back, relax and indulge with elegance in some “me time” with our NightTime Ritual box. He’ll be sipping on some delicious chamomile tea in a stainless steel, triple insulated mug that’ll keep his tea (or coffee) nice and hot for up to 3 hours. He can place his mug on an gorgeous leather coaster, while he jots down all his plans in this elegant leather journal…and of course this curation also comes with a travel size hand sanitizer to keep him safe! This curation makes the perfect gift to celebrate him!', 150.00, 'each', NULL, '/assets/img/_MG_1792-750w.jpg', '["Corkcicle | Triple Insulated Stainless Steel Travel Mug | 16 oz | Includes Clear Lid","Leather journal | 160 pages","Lifetime Leather Co | Leather Coasters (set of 4)","OB X Beautea | Organic Full Leaf Tea | Chamomile | 1.5 oz/43g","Heathmade | Can-do Hand Sanitizer | 1 oz","Ubrands | Classic Gold/Black Catalina Felt Tip Pen","Keepsake hand-woven basket | measures 10” x 10” x 4","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['forhim', 'client']::text[], NULL, 180, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-the-wind-down', 'the-wind-down', 'box', 'The Wind Down', 'For the person who is always the one holding it together. A 160-page leather journal and a gold felt tip pen, a triple-insulated travel mug, leather coasters and organic full leaf tea.', 150.00, 'each', NULL, '/assets/img/_MG_1792-750w.jpg', '["Corkcicle | Triple Insulated Stainless Steel Travel Mug | 16 oz | Includes Clear Lid","Leather journal | 160 pages","Lifetime Leather Co | Leather Coasters (set of 4)","OB X Beautea | Organic Full Leaf Tea | Chamomile | 1.5 oz/43g","Heathmade | Can-do Hand Sanitizer | 1 oz","Ubrands | Classic Gold/Black Catalina Felt Tip Pen","Keepsake hand-woven basket | measures 10” x 10” x 4","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['forhim', 'client']::text[], NULL, 180, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1978,7 +2256,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-mini-spa-day', 'mini-spa-day', 'box', 'Mini Spa Day', 'Surprise her and help her relax and recharge, because she deserves a little “me time” - Bath time and facial essentials for the perfect day of self-care together with some delicious wine infused gummies and more!', 115.00, 'each', NULL, '/assets/img/IMG_9325-750w.jpg', '["Ona New York | Airplane Mode, intense hydration gel mask | Hyaluronic Acid and Betaglucan replenish skin moisture barrier and prevent hydration loss. | CoQ10 and Camellia Japonica enhance skin elasticity for visibly plumped and energized skin. | Contains NO sulfates / parabens / formaldehyde / artificial coloring / dimethicone / mineral oil / phthalateEye Mask Hawaiian Bird Of Paradise | Luxury padded eye mask made from high quality cotton silk feel has a soft, cool feel on the skin. Designed with directional prints and soft adjustable elastic for a comfortable fit.","Lola Jane Naturals | Fizzing Bath Cube | Pure Sodium Bicarbonate, cornstarch, pure Epsom salt, non-gmo food grade citric acid, Essential Oils*, unrefined virgin coconut oil*, distilled water. (*organic) | Please research essential oils prior to purchase, if pregnant. Some essential oils should be avoided during pregnancy or while nursing.","Lola Jane Naturals | Earth clay mask treatments are for all skin types. Rose Kaolin Clay mask, with soothing colloidal oatmeal and essential oils, gently exfoliates and cleanses while absorbing impurities and leaving your skin feeling smooth, tight and clean. For sensitive, dry or mature skin. Ingredients (Vegan): Rose Kaolin Clay, Colloidal Oats*, Rosehip Seed Oil*, pure Rose, Sandalwood* and Geranium* Essential Oils","Goodnight Darling Co. | Bath Salt pouch","Vinoos | 100% Vegan | The wine gummies are suitable for vegetarians and vegans and without artificial colors. They are free of alcohol, gluten, fat, nuts, gelatine and lactose. 13 units","Ramona & Ruth | Soft Blush Slim Notebook | Toss in your bag for notes and lists on the go or slip into your desk drawer. The conveniently sized Slim Notebook is accented with gold foil on its luxuriously thick cover. 100 unlined pages | Size: 3\" x 5 1/4\" | Printing type: gold foilMade in United States of America.","Gold Bullet Ballpoint Pen","Keepsake hand-woven basket | measures 9” x 5” x 3.25","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['selfcare']::text[], 'Contains essential oils and a clay mask. Not suitable as a gift for someone who is pregnant or nursing; tell us and we will swap the bath products for something safe.', 190, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-mini-spa-day', 'mini-spa-day', 'box', 'Mini Spa Day', 'An hour to themselves, in a hand-woven keepsake basket. A hydration gel mask, a rose kaolin clay mask, a fizzing bath cube and bath salts, with a blush notebook and a gold pen for whatever surfaces.', 115.00, 'each', NULL, '/assets/img/IMG_9325-750w.jpg', '["Ona New York | Airplane Mode, intense hydration gel mask | Hyaluronic Acid and Betaglucan replenish skin moisture barrier and prevent hydration loss. | CoQ10 and Camellia Japonica enhance skin elasticity for visibly plumped and energized skin. | Contains NO sulfates / parabens / formaldehyde / artificial coloring / dimethicone / mineral oil / phthalateEye Mask Hawaiian Bird Of Paradise | Luxury padded eye mask made from high quality cotton silk feel has a soft, cool feel on the skin. Designed with directional prints and soft adjustable elastic for a comfortable fit.","Lola Jane Naturals | Fizzing Bath Cube | Pure Sodium Bicarbonate, cornstarch, pure Epsom salt, non-gmo food grade citric acid, Essential Oils*, unrefined virgin coconut oil*, distilled water. (*organic) | Please research essential oils prior to purchase, if pregnant. Some essential oils should be avoided during pregnancy or while nursing.","Lola Jane Naturals | Earth clay mask treatments are for all skin types. Rose Kaolin Clay mask, with soothing colloidal oatmeal and essential oils, gently exfoliates and cleanses while absorbing impurities and leaving your skin feeling smooth, tight and clean. For sensitive, dry or mature skin. Ingredients (Vegan): Rose Kaolin Clay, Colloidal Oats*, Rosehip Seed Oil*, pure Rose, Sandalwood* and Geranium* Essential Oils","Goodnight Darling Co. | Bath Salt pouch","Vinoos | 100% Vegan | The wine gummies are suitable for vegetarians and vegans and without artificial colors. They are free of alcohol, gluten, fat, nuts, gelatine and lactose. 13 units","Ramona & Ruth | Soft Blush Slim Notebook | Toss in your bag for notes and lists on the go or slip into your desk drawer. The conveniently sized Slim Notebook is accented with gold foil on its luxuriously thick cover. 100 unlined pages | Size: 3\" x 5 1/4\" | Printing type: gold foilMade in United States of America.","Gold Bullet Ballpoint Pen","Keepsake hand-woven basket | measures 9” x 5” x 3.25","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['selfcare']::text[], 'Contains essential oils and a clay mask. Not suitable as a gift for someone who is pregnant or nursing; tell us and we will swap the bath products for something safe.', 190, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,
@@ -1994,7 +2272,7 @@ ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   contents = EXCLUDED.contents, occasions = EXCLUDED.occasions, caution = EXCLUDED.caution,
   sort_order = EXCLUDED.sort_order, updated_at = now();
 INSERT INTO products (organization_id, sku, slug, category, name, description, price, unit, price_note, image_url, contents, occasions, caution, sort_order, is_active)
-VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-afternoon-tea', 'afternoon-tea', 'box', 'Afternoon Tea', 'Help mom enjoy an exquisite tea time! This tea lover’s delight curation is the perfect gift for the mom who enjoys some quality time sipping on gourmet tea and cookies. Ah sweetness galore!', 128.00, 'each', NULL, '/assets/img/IMG_9730-750w.jpg', '["Candlefish | No. 31 Gold Tin Candle 7.05 oz | Fragrance Notes: Cedarwood, Elemi, Lime, Leather, Amber | Fragrance Family - WOOD | Soy Burn Time: 40-50 Hours","Candlefish | Gold Scales 4” Safety Matches (45 count)","Candlefish | Wood Plate | This wooden plate is the perfect resting place for your candles or an overall catch-all.","Erin Flett | Chocolate Dandelion Oatmeal Linen Tea Towel of the highest quality | heavy canvas, hand-printed and sewn | 9 1/2\" x 4\" x 5\"","OB x Beautea Studio | Organic Chamomile Loose-leaf Tea","The Bee Box | Mini Specialty Honey Jar | 4 oz of pure honey USDA Certified Organic","Jocelyn & Co | The Luxe Collection Almond Cookies | Almond cookies finished with powdered sugar. Crunchy and very addicting. Size: 6 oz. Made in United States of America","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['treats', 'client']::text[], 'Contains almond cookies (tree nuts).', 210, true)
+VALUES ((SELECT id FROM organizations WHERE slug = 'occasionsbox'), 'box-afternoon-tea', 'afternoon-tea', 'box', 'Afternoon Tea', 'A whole afternoon, arranged. Organic chamomile, a jar of the Bee Box''s honey and almond cookies from Jocelyn & Co, with a Candlefish No. 31 candle on its own wood plate.', 128.00, 'each', NULL, '/assets/img/IMG_9730-750w.jpg', '["Candlefish | No. 31 Gold Tin Candle 7.05 oz | Fragrance Notes: Cedarwood, Elemi, Lime, Leather, Amber | Fragrance Family - WOOD | Soy Burn Time: 40-50 Hours","Candlefish | Gold Scales 4” Safety Matches (45 count)","Candlefish | Wood Plate | This wooden plate is the perfect resting place for your candles or an overall catch-all.","Erin Flett | Chocolate Dandelion Oatmeal Linen Tea Towel of the highest quality | heavy canvas, hand-printed and sewn | 9 1/2\" x 4\" x 5\"","OB x Beautea Studio | Organic Chamomile Loose-leaf Tea","The Bee Box | Mini Specialty Honey Jar | 4 oz of pure honey USDA Certified Organic","Jocelyn & Co | The Luxe Collection Almond Cookies | Almond cookies finished with powdered sugar. Crunchy and very addicting. Size: 6 oz. Made in United States of America","Occasions Box Keepsake box | measures 11” x 8.66” x 4.33”","A Complimentary Handwritten card of your choice"]'::jsonb, ARRAY['treats', 'client']::text[], 'Contains almond cookies (tree nuts).', 210, true)
 ON CONFLICT (organization_id, sku) WHERE sku IS NOT NULL DO UPDATE SET
   slug = EXCLUDED.slug, category = EXCLUDED.category, name = EXCLUDED.name,
   description = EXCLUDED.description, price = EXCLUDED.price, unit = EXCLUDED.unit,

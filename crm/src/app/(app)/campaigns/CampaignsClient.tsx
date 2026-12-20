@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  AlertTriangle, CheckCircle, Loader2, Mail, Send, Tag as TagIcon, Users, Eye, Ban,
+  AlertTriangle, CheckCircle, Loader2, Mail, Send, Tag as TagIcon, Users, Eye, Ban, CalendarClock, X,
 } from 'lucide-react'
 import { withBasePath } from '@/lib/url'
 import { campaignPhoto, missingMergeFields, renderMerge, TEST_TAG } from '@/lib/campaign'
@@ -32,6 +32,47 @@ interface Audience {
   testCount: number
   testEmails: string[]
   recipients: Recipient[]
+}
+
+interface Scheduled {
+  id: string
+  tag_id: string
+  tag_name: string
+  subject: string
+  send_at: string
+  status: 'scheduled' | 'sending' | 'sent' | 'failed' | 'canceled'
+  sent_count: number
+  failed_count: number
+  last_error: string | null
+  finished_at: string | null
+}
+
+const STATUS_LABEL: Record<Scheduled['status'], string> = {
+  scheduled: 'Scheduled',
+  sending: 'Sending',
+  sent: 'Sent',
+  failed: 'Not sent',
+  canceled: 'Canceled',
+}
+
+const STATUS_COLOR: Record<Scheduled['status'], string> = {
+  scheduled: 'var(--accent)',
+  sending: 'var(--accent)',
+  sent: 'var(--success)',
+  failed: 'var(--danger)',
+  canceled: 'var(--muted)',
+}
+
+/** A Date as the value a datetime-local input takes, in the viewer's own time zone. */
+function toLocalInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function formatWhen(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  })
 }
 
 interface Progress { processed: number; total: number; sent: number; skipped: number; failed: number }
@@ -78,6 +119,17 @@ export default function CampaignsClient({
   const [testPassed, setTestPassed] = useState(false)
   const [unresolvedList, setUnresolvedList] = useState<Unresolved[]>([])
   const [unresolvedTotal, setUnresolvedTotal] = useState(0)
+  /**
+   * The exact subject and body a test was confirmed for. Scheduling unlocks
+   * on this rather than on testPassed, so one test covers the same message
+   * scheduled to several waves: changing the tag does not change the words,
+   * and the server re-checks every merge against each wave's own list.
+   */
+  const [testedKey, setTestedKey] = useState<string | null>(null)
+  const [scheduleAt, setScheduleAt] = useState('')
+  const [scheduling, setScheduling] = useState(false)
+  const [scheduledNote, setScheduledNote] = useState('')
+  const [scheduled, setScheduled] = useState<Scheduled[]>([])
 
   const usableTags = useMemo(() => tags.filter((t) => t.count > 0), [tags])
 
@@ -97,6 +149,68 @@ export default function CampaignsClient({
   }, [])
 
   useEffect(() => { void loadAudience(tagId) }, [tagId, loadAudience])
+
+  const loadScheduled = useCallback(async () => {
+    try {
+      const res = await fetch(withBasePath('/api/v1/email/campaign/schedule'))
+      const data = await res.json()
+      if (res.ok) setScheduled(data.scheduled ?? [])
+    } catch {
+      // The list is a convenience; the form still works without it.
+    }
+  }, [])
+
+  // Read once on arrival; after that, loadScheduled refreshes it on demand.
+  useEffect(() => {
+    let alive = true
+    fetch(withBasePath('/api/v1/email/campaign/schedule'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (alive && data) setScheduled(data.scheduled ?? []) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+
+  async function schedule() {
+    if (!tagId || !scheduleAt) return
+    const when = new Date(scheduleAt)
+    setScheduling(true); setError(''); setScheduledNote('')
+    setUnresolvedList([]); setUnresolvedTotal(0)
+    try {
+      const res = await fetch(withBasePath('/api/v1/email/campaign/schedule'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tagId, subject, body, sendAt: when.toISOString() }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data?.error ?? `Could not schedule it (HTTP ${res.status})`)
+        if (Array.isArray(data?.unresolved)) {
+          setUnresolvedList(data.unresolved)
+          setUnresolvedTotal(data.unresolvedTotal ?? data.unresolved.length)
+        }
+      } else {
+        const tagName = tags.find((t) => t.id === tagId)?.name ?? 'this tag'
+        setScheduledNote(`Scheduled: ${tagName}, ${data.recipients} people, ${formatWhen(when.toISOString())}.`)
+        setScheduleAt('')
+        await loadScheduled()
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not schedule it')
+    }
+    setScheduling(false)
+  }
+
+  async function cancelScheduled(id: string) {
+    setError('')
+    try {
+      const res = await fetch(withBasePath(`/api/v1/email/campaign/schedule?id=${encodeURIComponent(id)}`), { method: 'DELETE' })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) setError(data?.error ?? 'Could not cancel it')
+    } catch {
+      setError('Could not cancel it')
+    }
+    await loadScheduled()
+  }
 
   const sendable = audience?.recipients.filter((r) => r.skip === null) ?? []
   const previewOf = sendable[previewIndex] ?? null
@@ -190,6 +304,8 @@ export default function CampaignsClient({
   // The real send stays locked until a test has gone out and been confirmed
   // by eye. Twenty-four strangers is not the place to discover a broken merge.
   const canSend = ready && sendable.length > 0 && testPassed
+  const testedThisMessage = testedKey !== null && testedKey === `${subject}\n${body}`
+  const canSchedule = ready && sendable.length > 0 && testedThisMessage && scheduleAt !== '' && !scheduling
 
   return (
     <div>
@@ -391,7 +507,10 @@ export default function CampaignsClient({
                       address is right, and that the unsubscribe link at the bottom works.
                     </p>
                     <button
-                      onClick={() => { setTestPassed(true); setDone(null); setProgress(null) }}
+                      onClick={() => {
+                        setTestPassed(true); setTestedKey(`${subject}\n${body}`)
+                        setDone(null); setProgress(null)
+                      }}
                       className="btn btn-secondary btn-sm w-full"
                     >
                       It looks right, unlock the real send
@@ -451,8 +570,84 @@ export default function CampaignsClient({
               </>
             )}
           </div>
+
+          <div className="card">
+            <h3 className="font-medium flex items-center gap-2 mb-1">
+              <CalendarClock className="w-4 h-4" style={{ color: 'var(--accent)' }} /> Schedule for later
+            </h3>
+            <p className="text-xs mb-3" style={{ color: 'var(--muted)' }}>
+              Pick the tag above, then a date and time. It goes out on its own within five minutes of
+              that time. Change the tag and schedule again to queue the next wave with the same message.
+            </p>
+            <label htmlFor="schedule-at">Send on</label>
+            <input
+              id="schedule-at"
+              type="datetime-local"
+              value={scheduleAt}
+              min={toLocalInput(new Date())}
+              onChange={(e) => { setScheduleAt(e.target.value); setScheduledNote('') }}
+              className="w-full"
+            />
+            <button onClick={() => void schedule()} disabled={!canSchedule}
+                    className="btn btn-primary w-full mt-3"
+                    style={canSchedule ? undefined : { opacity: 0.55 }}>
+              {scheduling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
+              {scheduling ? 'Scheduling' : `Schedule for ${sendable.length}`}
+            </button>
+            <p className="text-xs mt-2 text-center" style={{ color: scheduledNote ? 'var(--success)' : 'var(--muted)' }}>
+              {scheduledNote
+                || (!testedThisMessage
+                  ? 'Send the test first and confirm it looks right. One test covers this message for every wave.'
+                  : !tagId
+                    ? 'Pick who this is going to.'
+                    : !scheduleAt
+                      ? 'Pick a date and time.'
+                      : `Goes to everyone on ${tags.find((t) => t.id === tagId)?.name ?? 'this tag'}.`)}
+            </p>
+          </div>
         </div>
       </div>
+
+      {scheduled.length > 0 && (
+        <div className="card mt-6">
+          <h3 className="font-medium flex items-center gap-2 mb-3">
+            <CalendarClock className="w-4 h-4" style={{ color: 'var(--accent)' }} /> Scheduled sends
+          </h3>
+          <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
+            {scheduled.map((s) => (
+              <li key={s.id} className="py-3 flex flex-wrap items-start gap-3 justify-between">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">
+                    <span className="tabular-nums">{formatWhen(s.send_at)}</span>
+                    <span style={{ color: 'var(--muted)' }}> · {s.tag_name}</span>
+                  </p>
+                  <p className="text-xs truncate" style={{ color: 'var(--muted)' }}>{s.subject}</p>
+                  {(s.status === 'sent' || s.status === 'sending') && (
+                    <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--muted)' }}>
+                      {s.sent_count} sent{s.failed_count > 0 ? `, ${s.failed_count} not delivered` : ''}
+                    </p>
+                  )}
+                  {s.last_error && (s.status === 'failed' || s.failed_count > 0) && (
+                    <p className="text-xs mt-0.5" style={{ color: 'var(--danger)' }}>{s.last_error}</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-medium px-2 py-0.5 rounded-full"
+                        style={{ color: STATUS_COLOR[s.status], border: `1px solid ${STATUS_COLOR[s.status]}` }}>
+                    {STATUS_LABEL[s.status]}
+                  </span>
+                  {s.status === 'scheduled' && (
+                    <button onClick={() => void cancelScheduled(s.id)} className="btn btn-ghost btn-sm"
+                            aria-label={`Cancel the ${s.tag_name} send`}>
+                      <X className="w-3.5 h-3.5" /> Cancel
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   )
 }
