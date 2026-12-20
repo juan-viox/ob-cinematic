@@ -318,7 +318,10 @@ async function loadContacts(
     .select('id, email, first_name, last_name, job_title, email_opt_out, unsubscribe_token, company:companies(name)')
     .eq('organization_id', orgId)
     .in('id', ids)
+    // Ties broken by id: a send resumes by offset, so the order has to be
+    // the same on every call or someone is skipped and someone else doubled.
     .order('first_name')
+    .order('id')
   if (error) throw new Error(error.message)
 
   const contacts = (data ?? []).map((row) => {
