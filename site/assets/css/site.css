@@ -2670,6 +2670,7 @@ body.lightbox-open { overflow: hidden; }
 /* The shop's lead band for whichever season is on. */
 .season-band { max-width: 1280px; margin: 0 auto 72px; padding: 0 40px; }
 .season-band[hidden] { display: none; }
+.season-band-home { margin-top: 72px; }
 .season-band-inner {
   display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 48px; align-items: center;
   padding: 56px; border-radius: 24px; background: var(--bg-alt); border: 1px solid var(--border); color: var(--text); text-decoration: none;
@@ -2699,6 +2700,7 @@ body.lightbox-open { overflow: hidden; }
   .vd-sealed span { font-size: 15px; }
   .vd-dates { grid-template-columns: 1fr; gap: 14px; }
   .season-band { padding: 0 16px; margin-bottom: 48px; }
+  .season-band-home { margin-top: 48px; }
   .season-band-inner { grid-template-columns: 1fr; gap: 24px; padding: 28px 20px; }
   .season-band-imgs { order: 0; gap: 8px; }
   .season-band-copy { font-size: 16px; }
