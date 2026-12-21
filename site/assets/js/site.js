@@ -395,13 +395,20 @@
 
      Each tier is its own product because checkout prices every line by its
      name against the catalogue in the CRM, so the names here must match the
-     products table exactly. orderBy is the moment orders close, in UTC:
-     Jan 22, 11:59 pm Eastern is 04:59 on the 23rd. */
-  var VDAY_ORDER_BY = '2027-01-23T04:59:59Z';
+     products table exactly. All times are UTC.
+     guaranteeBy is the last moment an order is guaranteed to arrive in time:
+     Jan 22, 11:59 pm Eastern is 04:59 on the 23rd. After it the boxes still
+     sell, and Add to Cart asks the buyer to accept that delivery by Feb 14
+     is not guaranteed. orderBy is when they stop selling: the end of
+     Valentine's Day, Eastern. */
+  var VDAY_GUARANTEE_BY = '2027-01-23T04:59:59Z';
+  var VDAY_ORDER_BY = '2027-02-15T05:00:00Z';
+  var VDAY_LATE_WARNING = 'Orders placed after January 22 are not guaranteed to arrive by February 14. Do you want to proceed?';
   function vdayTier(collection, tier, price, slug, card) {
     return {
       name: collection + ' \u00b7 ' + tier, price: price, seasonal: 'valentines',
-      orderBy: VDAY_ORDER_BY, card: card,
+      orderBy: VDAY_ORDER_BY, guaranteeBy: VDAY_GUARANTEE_BY,
+      lateWarning: VDAY_LATE_WARNING, card: card,
       img: '/assets/img/vday-' + slug + '-' + tier.toLowerCase() + '-960w.jpg',
       images: ['/assets/img/vday-' + slug + '-' + tier.toLowerCase() + '-960w.jpg']
     };
@@ -420,6 +427,10 @@
 
   function seasonOpen(product) {
     return !product.orderBy || Date.now() < Date.parse(product.orderBy);
+  }
+
+  function pastGuarantee(product) {
+    return !!product.guaranteeBy && Date.now() >= Date.parse(product.guaranteeBy);
   }
 
   /* Every lookup by name goes through here, so a seasonal box in the cart is
@@ -1101,6 +1112,9 @@
   }
 
   function addToCart(product, variant, qty, card, message) {
+    /* Past the guaranteed-delivery date the buyer says yes to a late box
+       before it goes in the cart. */
+    if (pastGuarantee(product) && !window.confirm(product.lateWarning)) return false;
     var variantLabel = variant ? variant.label : '';
     var cardLabel = isValidCard(card) ? card : '';
     var note = cleanMessage(message);
@@ -1715,8 +1729,9 @@
       href: '/valentines', imgs: ['/assets/img/vday-closed-box-1280w.jpg'],
       eyebrow: "Valentine's Day 2027", title: 'Three ways to say it',
       open: 'Three collections, each in three sizes from $85. Order by January 22, delivered by February 13.',
+      late: 'Still taking orders, but orders placed after January 22 are not guaranteed to arrive by February 14.',
       closed: 'Online orders have closed. Contact us and we will do our best to fit you in.',
-      closeAt: VDAY_ORDER_BY, cta: "Shop Valentine's" },
+      lateAt: VDAY_GUARANTEE_BY, closeAt: VDAY_ORDER_BY, cta: "Shop Valentine's" },
     { key: 'new-hire', from: '2027-02-15T05:00:00Z', until: '2027-04-01T04:00:00Z',
       href: null, eyebrow: 'Welcome Gifts for New Hires' },
     { key: 'realtor', from: '2027-04-01T04:00:00Z', until: '2027-07-01T04:00:00Z',
@@ -1734,7 +1749,9 @@
   if (band) {
     var season = currentSeason();
     if (season) {
-      var isOpen = !season.closeAt || Date.now() < Date.parse(season.closeAt);
+      var bandNow = Date.now();
+      var isOpen = !season.closeAt || bandNow < Date.parse(season.closeAt);
+      var isLate = isOpen && season.lateAt && bandNow >= Date.parse(season.lateAt);
       band.innerHTML =
         '<a class="season-band-inner" href="' + season.href + '">' +
           '<span class="season-band-imgs">' + (season.imgs || []).map(function(src) {
@@ -1743,7 +1760,7 @@
           '<span class="season-band-text">' +
             '<span class="section-label">' + escapeHtml(season.eyebrow) + '</span>' +
             '<span class="season-band-title">' + escapeHtml(season.title) + '</span>' +
-            '<span class="season-band-copy">' + escapeHtml(isOpen ? season.open : season.closed) + '</span>' +
+            '<span class="season-band-copy">' + escapeHtml(!isOpen ? season.closed : isLate ? season.late : season.open) + '</span>' +
             '<span class="season-band-cta">' + escapeHtml(season.cta || 'Shop now') + ' &rarr;</span>' +
           '</span>' +
         '</a>';
@@ -1759,7 +1776,8 @@
     if (sp) {
       var now = Date.now();
       var state = now >= Date.parse(sp.until) ? 'ended' :
-                  (sp.closeAt && now >= Date.parse(sp.closeAt)) ? 'closed' : 'open';
+                  (sp.closeAt && now >= Date.parse(sp.closeAt)) ? 'closed' :
+                  (sp.lateAt && now >= Date.parse(sp.lateAt)) ? 'late' : 'open';
       seasonPage.dataset.state = state;
       seasonPage.querySelectorAll('[data-show-when]').forEach(function(el) {
         el.hidden = el.dataset.showWhen.split(' ').indexOf(state) === -1;
