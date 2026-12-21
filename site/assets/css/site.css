@@ -2668,21 +2668,26 @@ body.lightbox-open { overflow: hidden; }
 .vd-custom p { font-size: 16px; line-height: 1.7; color: var(--text-light); }
 
 /* The shop's lead band for whichever season is on. */
-.season-band { max-width: 1180px; margin: 0 auto 56px; padding: 0 40px; }
+.season-band { max-width: 1280px; margin: 0 auto 72px; padding: 0 40px; }
 .season-band[hidden] { display: none; }
 .season-band-inner {
-  display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; align-items: center;
-  padding: 20px; border: 1px solid var(--gold-light); border-radius: 16px;
-  background: var(--gold-bg); color: var(--text); text-decoration: none;
-  transition: border-color 0.2s ease;
+  display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 48px; align-items: center;
+  padding: 56px; border-radius: 24px; background: #f6e4e3; color: var(--text); text-decoration: none;
+  transition: box-shadow 0.3s ease;
 }
-.season-band-inner:hover { border-color: var(--gold); }
-.season-band-inner img { display: block; width: 100%; height: auto; border-radius: 10px; }
-.season-band-text { display: flex; flex-direction: column; }
-.season-band-text .section-label { margin-bottom: 8px; }
-.season-band-title { font-family: var(--serif); font-size: clamp(24px, 3vw, 32px); line-height: 1.15; margin-bottom: 10px; }
-.season-band-copy { font-size: 15px; line-height: 1.6; color: var(--text-light); margin-bottom: 14px; }
-.season-band-cta { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold-dark); }
+.season-band-inner:hover { box-shadow: 0 18px 48px rgba(120, 60, 60, 0.12); }
+.season-band-imgs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; order: 2; }
+.season-band-imgs img { display: block; width: 100%; height: auto; border-radius: 14px; transition: transform 0.5s ease; }
+.season-band-inner:hover .season-band-imgs img { transform: translateY(-4px); }
+.season-band-text { display: flex; flex-direction: column; align-items: flex-start; }
+.season-band-text .section-label { margin-bottom: 14px; color: var(--gold-dark); }
+.season-band-title { font-family: var(--serif); font-size: clamp(34px, 4.6vw, 56px); line-height: 1.05; margin-bottom: 18px; text-wrap: balance; }
+.season-band-copy { font-size: 17px; line-height: 1.65; color: var(--text-light); margin-bottom: 28px; max-width: 34ch; }
+.season-band-cta {
+  display: inline-block; padding: 16px 34px; border-radius: 999px; background: var(--gold); color: #fff;
+  font-size: 13px; font-weight: 500; letter-spacing: 0.16em; text-transform: uppercase; transition: background 0.2s ease;
+}
+.season-band-inner:hover .season-band-cta { background: var(--gold-dark); }
 
 @media (max-width: 860px) {
   .vd { padding: 120px 16px 72px; }
@@ -2692,6 +2697,8 @@ body.lightbox-open { overflow: hidden; }
   .vd-sealed { gap: 10px; }
   .vd-sealed span { font-size: 15px; }
   .vd-dates { grid-template-columns: 1fr; gap: 14px; }
-  .season-band { padding: 0 16px; }
-  .season-band-inner { grid-template-columns: 110px minmax(0, 1fr); gap: 16px; padding: 14px; }
+  .season-band { padding: 0 16px; margin-bottom: 48px; }
+  .season-band-inner { grid-template-columns: 1fr; gap: 24px; padding: 28px 20px; }
+  .season-band-imgs { order: 0; gap: 8px; }
+  .season-band-copy { font-size: 16px; }
 }
