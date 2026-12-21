@@ -2672,7 +2672,7 @@ body.lightbox-open { overflow: hidden; }
 .season-band[hidden] { display: none; }
 .season-band-inner {
   display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 48px; align-items: center;
-  padding: 56px; border-radius: 24px; background: #f6e4e3; color: var(--text); text-decoration: none;
+  padding: 56px; border-radius: 24px; background: var(--bg-alt); border: 1px solid var(--border); color: var(--text); text-decoration: none;
   transition: box-shadow 0.3s ease;
 }
 .season-band-inner:hover { box-shadow: 0 18px 48px rgba(120, 60, 60, 0.12); }

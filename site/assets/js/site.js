@@ -1712,8 +1712,8 @@
      To change seasons early or late, change the dates here. */
   var SEASONS = [
     { key: 'valentines', from: '2026-12-01T05:00:00Z', until: '2027-02-15T05:00:00Z',
-      href: '/valentines', imgs: ['/assets/img/vday-be-mine-sealed-960w.jpg',
-        '/assets/img/vday-love-you-friend-sealed-960w.jpg', '/assets/img/vday-sweet-thanks-sealed-960w.jpg'],
+      href: '/valentines', imgs: ['/assets/img/vday-be-mine-closed-960w.jpg',
+        '/assets/img/vday-love-you-friend-closed-960w.jpg', '/assets/img/vday-sweet-thanks-closed-960w.jpg'],
       eyebrow: "Valentine's Day 2027", title: 'Three ways to say it',
       open: 'Three collections, each in three sizes from $85. Order by January 22, delivered by February 13.',
       closed: 'Online orders have closed. Contact us and we will do our best to fit you in.',
