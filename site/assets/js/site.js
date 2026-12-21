@@ -407,15 +407,15 @@
     };
   }
   var seasonalProducts = [
-    vdayTier('Be Mine', 'Sweet', 85, 'be-mine', 'Be Mine'),
-    vdayTier('Be Mine', 'Signature', 135, 'be-mine', 'Be Mine'),
-    vdayTier('Be Mine', 'Luxe', 200, 'be-mine', 'Be Mine'),
+    vdayTier('Be Mine', 'Sweet', 95, 'be-mine', 'Be Mine'),
+    vdayTier('Be Mine', 'Signature', 150, 'be-mine', 'Be Mine'),
+    vdayTier('Be Mine', 'Luxe', 175, 'be-mine', 'Be Mine'),
     vdayTier('Love You, Friend', 'Sweet', 85, 'love-you-friend', 'Love You, Friend'),
-    vdayTier('Love You, Friend', 'Signature', 135, 'love-you-friend', 'Love You, Friend'),
-    vdayTier('Love You, Friend', 'Luxe', 200, 'love-you-friend', 'Love You, Friend'),
-    vdayTier('Sweet Thanks', 'Sweet', 85, 'sweet-thanks', 'Sweet Thanks'),
-    vdayTier('Sweet Thanks', 'Signature', 135, 'sweet-thanks', 'Sweet Thanks'),
-    vdayTier('Sweet Thanks', 'Luxe', 200, 'sweet-thanks', 'Sweet Thanks')
+    vdayTier('Love You, Friend', 'Signature', 150, 'love-you-friend', 'Love You, Friend'),
+    vdayTier('Love You, Friend', 'Luxe', 185, 'love-you-friend', 'Love You, Friend'),
+    vdayTier('Sweet Thanks', 'Sweet', 95, 'sweet-thanks', 'Sweet Thanks'),
+    vdayTier('Sweet Thanks', 'Signature', 120, 'sweet-thanks', 'Sweet Thanks'),
+    vdayTier('Sweet Thanks', 'Luxe', 165, 'sweet-thanks', 'Sweet Thanks')
   ];
 
   function seasonOpen(product) {
