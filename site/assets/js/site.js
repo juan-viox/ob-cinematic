@@ -387,6 +387,51 @@
     ]}
   ];
 
+  /* ─── Seasonal collections ───
+     Holiday boxes are sold for a few weeks and then put away. They live here,
+     not in allProducts, so they never show up in the year-round shop grid,
+     the "you may also like" strips or the box count, and they stop being
+     buyable on their own once orders close.
+
+     Each tier is its own product because checkout prices every line by its
+     name against the catalogue in the CRM, so the names here must match the
+     products table exactly. orderBy is the moment orders close, in UTC:
+     Jan 22, 11:59 pm Eastern is 04:59 on the 23rd. */
+  var VDAY_ORDER_BY = '2027-01-23T04:59:59Z';
+  function vdayTier(collection, tier, price, slug, card) {
+    return {
+      name: collection + ' \u00b7 ' + tier, price: price, seasonal: 'valentines',
+      orderBy: VDAY_ORDER_BY, card: card,
+      img: '/assets/img/vday-' + slug + '-' + tier.toLowerCase() + '-960w.jpg',
+      images: ['/assets/img/vday-' + slug + '-' + tier.toLowerCase() + '-960w.jpg']
+    };
+  }
+  var seasonalProducts = [
+    vdayTier('Be Mine', 'Sweet', 85, 'be-mine', 'Be Mine'),
+    vdayTier('Be Mine', 'Signature', 135, 'be-mine', 'Be Mine'),
+    vdayTier('Be Mine', 'Luxe', 200, 'be-mine', 'Be Mine'),
+    vdayTier('Love You, Friend', 'Sweet', 85, 'love-you-friend', 'Love You, Friend'),
+    vdayTier('Love You, Friend', 'Signature', 135, 'love-you-friend', 'Love You, Friend'),
+    vdayTier('Love You, Friend', 'Luxe', 200, 'love-you-friend', 'Love You, Friend'),
+    vdayTier('Sweet Thanks', 'Sweet', 85, 'sweet-thanks', 'Sweet Thanks'),
+    vdayTier('Sweet Thanks', 'Signature', 135, 'sweet-thanks', 'Sweet Thanks'),
+    vdayTier('Sweet Thanks', 'Luxe', 200, 'sweet-thanks', 'Sweet Thanks')
+  ];
+
+  function seasonOpen(product) {
+    return !product.orderBy || Date.now() < Date.parse(product.orderBy);
+  }
+
+  /* Every lookup by name goes through here, so a seasonal box in the cart is
+     priced and pictured like any other, and quietly drops out once its
+     orders have closed. */
+  function findProduct(name) {
+    var p = allProducts.find(function(x) { return x.name === name; });
+    if (p) return p;
+    p = seasonalProducts.find(function(x) { return x.name === name; });
+    return p && seasonOpen(p) ? p : null;
+  }
+
   var currentProduct = null;
   var currentVariant = null;
 
@@ -534,8 +579,13 @@
      for a real note, short enough to fit a 5x7 card in handwriting. */
   var MAX_MESSAGE = 240;
 
+  /* Each seasonal collection has its own printed card, offered with that
+     collection only. */
+  var SEASON_CARDS = ["Be Mine", "Love You, Friend", "Sweet Thanks"];
+
   function isValidCard(value) {
-    return value === BLANK_CARD || CARD_MESSAGES.indexOf(value) !== -1;
+    return value === BLANK_CARD || CARD_MESSAGES.indexOf(value) !== -1 ||
+           SEASON_CARDS.indexOf(value) !== -1;
   }
 
   function cleanMessage(value) {
@@ -554,8 +604,9 @@
     };
   }
 
-  function cardOptionsHtml(selected) {
-    var opts = CARD_MESSAGES.concat([BLANK_CARD]);
+  function cardOptionsHtml(selected, lead) {
+    var opts = (lead ? [lead] : []).concat(CARD_MESSAGES, [BLANK_CARD]);
+    if (selected && opts.indexOf(selected) === -1) opts.unshift(selected);
     return '<option value="">Choose your card</option>' +
       opts.map(function(m) {
         return '<option value="' + escapeHtml(m) + '"' +
@@ -983,7 +1034,7 @@
   function resolveCart() {
     var out = [];
     cart.forEach(function(line) {
-      var product = allProducts.find(function(p) { return p.name === line.name; });
+      var product = findProduct(line.name);
       if (!product) return;
       var variant = null;
       if (product.variants && product.variants.length) {
@@ -994,6 +1045,7 @@
         line: line,
         label: lineLabel(line),
         price: product.price,
+        lead: product.card || '',
         img: (variant && variant.img) || product.img
       });
     });
@@ -1109,7 +1161,7 @@
           '<div class="cart-item-card' + (r.line.card ? '' : ' needs-card') + '">' +
             '<label for="cartCard' + i + '">Card</label>' +
             '<select id="cartCard' + i + '" class="cart-card-select" data-act="card">' +
-              cardOptionsHtml(r.line.card || '') +
+              cardOptionsHtml(r.line.card || '', r.lead) +
             '</select>' +
             '<label for="cartMsg' + i + '">Your message</label>' +
             '<textarea id="cartMsg' + i + '" class="cart-msg" data-act="msg" rows="2" ' +
@@ -1416,7 +1468,7 @@
   var pdArticle = document.querySelector('.pd[data-product]');
   var pdMainImg = document.getElementById('pdImg');
   if (pdArticle && pdMainImg) {
-    var pdGalleryProduct = allProducts.find(function(p) { return p.name === pdArticle.dataset.product; });
+    var pdGalleryProduct = findProduct(pdArticle.dataset.product);
     var pdStrip = pdArticle.querySelector('.pd-thumbs');
     var pdImages = [{ src: pdMainImg.src, alt: pdMainImg.alt }];
     var pdAt = 0;
@@ -1599,6 +1651,120 @@
         showToast(orderName() + ' added to your cart.', 'success');
       }
     });
+  }
+
+  /* ─── Seasonal collection pages ───
+     A collection is one box in three sizes. Choosing a size swaps the
+     photograph, the price and what is inside, and Add to Cart adds that
+     size, which is its own product with its own price at checkout. */
+  document.querySelectorAll('.vd-collection').forEach(function(root) {
+    var tiers = root.querySelectorAll('.vd-tier');
+    var img = root.querySelector('.vd-img');
+    var price = root.querySelector('.vd-price');
+    var chosen = null;
+    function choose(btn) {
+      var product = findProduct(btn.dataset.product) ||
+        seasonalProducts.find(function(x) { return x.name === btn.dataset.product; });
+      if (!product) return;
+      chosen = product;
+      tiers.forEach(function(b) {
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      if (img) { img.src = product.img; img.alt = btn.dataset.alt || img.alt; }
+      if (price) price.textContent = '$' + product.price.toFixed(2);
+      root.querySelectorAll('[data-tier-only]').forEach(function(el) {
+        el.hidden = el.dataset.tierOnly.split(' ').indexOf(btn.dataset.tier) === -1;
+      });
+    }
+    tiers.forEach(function(b) { b.addEventListener('click', function() { choose(b); }); });
+    var start = root.querySelector('.vd-tier.active') || tiers[0];
+    if (start) choose(start);
+
+    var add = root.querySelector('.vd-add');
+    if (!add) return;
+    if (chosen && !seasonOpen(chosen)) {
+      root.classList.add('vd-closed');
+      add.disabled = true;
+      add.textContent = 'Orders closed';
+      return;
+    }
+    add.addEventListener('click', function() {
+      if (!chosen) return;
+      var qtyEl = root.querySelector('.vd-qty');
+      var qty = parseInt(qtyEl && qtyEl.value, 10);
+      if (!qty || qty < 1) qty = 1;
+      if (qty > MAX_QTY) qty = MAX_QTY;
+      var sel = root.querySelector('.vd-card');
+      var msg = root.querySelector('.vd-msg');
+      var card = sel && isValidCard(sel.value) ? sel.value : '';
+      if (!addToCart(chosen, null, qty, card, msg ? msg.value : '')) return;
+      if (document.getElementById('cartOverlay')) openCart();
+      else showToast(orderName() + ' added to your cart.', 'success');
+    });
+  });
+
+  /* ─── What the season is ───
+     One list decides which seasonal collection the shop leads with, and
+     when. Dates are UTC (Eastern + 5 hours in winter). A season with no
+     page yet is skipped, so the band simply stays hidden until it is ready.
+     To change seasons early or late, change the dates here. */
+  var SEASONS = [
+    { key: 'valentines', from: '2026-12-01T05:00:00Z', until: '2027-02-15T05:00:00Z',
+      href: '/valentines', imgs: ['/assets/img/vday-closed-box-1280w.jpg'],
+      eyebrow: "Valentine's Day 2027", title: 'Three ways to say it',
+      open: 'Three collections, each in three sizes from $85. Order by January 22, delivered by February 13.',
+      closed: 'Online orders have closed. Contact us and we will do our best to fit you in.',
+      closeAt: VDAY_ORDER_BY, cta: "Shop Valentine's" },
+    { key: 'new-hire', from: '2027-02-15T05:00:00Z', until: '2027-04-01T04:00:00Z',
+      href: null, eyebrow: 'Welcome Gifts for New Hires' },
+    { key: 'realtor', from: '2027-04-01T04:00:00Z', until: '2027-07-01T04:00:00Z',
+      href: null, eyebrow: 'Welcome Home Gifts for Realtor Clients' }
+  ];
+
+  function currentSeason() {
+    var now = Date.now();
+    return SEASONS.find(function(x) {
+      return x.href && now >= Date.parse(x.from) && now < Date.parse(x.until);
+    }) || null;
+  }
+
+  var band = document.getElementById('seasonBand');
+  if (band) {
+    var season = currentSeason();
+    if (season) {
+      var isOpen = !season.closeAt || Date.now() < Date.parse(season.closeAt);
+      band.innerHTML =
+        '<a class="season-band-inner" href="' + season.href + '">' +
+          '<span class="season-band-imgs">' + (season.imgs || []).map(function(src) {
+            return '<img src="' + src + '" alt="Grey Occasions Box gift box tied with a light pink satin bow" width="1280" height="960" loading="lazy">';
+          }).join('') + '</span>' +
+          '<span class="season-band-text">' +
+            '<span class="section-label">' + escapeHtml(season.eyebrow) + '</span>' +
+            '<span class="season-band-title">' + escapeHtml(season.title) + '</span>' +
+            '<span class="season-band-copy">' + escapeHtml(isOpen ? season.open : season.closed) + '</span>' +
+            '<span class="season-band-cta">' + escapeHtml(season.cta || 'Shop now') + ' &rarr;</span>' +
+          '</span>' +
+        '</a>';
+      band.hidden = false;
+    }
+  }
+
+  /* A seasonal page that outlives its season says so, rather than selling
+     what can no longer arrive in time. */
+  var seasonPage = document.querySelector('[data-season-page]');
+  if (seasonPage) {
+    var sp = SEASONS.find(function(x) { return x.key === seasonPage.dataset.seasonPage; });
+    if (sp) {
+      var now = Date.now();
+      var state = now >= Date.parse(sp.until) ? 'ended' :
+                  (sp.closeAt && now >= Date.parse(sp.closeAt)) ? 'closed' : 'open';
+      seasonPage.dataset.state = state;
+      seasonPage.querySelectorAll('[data-show-when]').forEach(function(el) {
+        el.hidden = el.dataset.showWhen.split(' ').indexOf(state) === -1;
+      });
+    }
   }
 
   var modalAdd = document.getElementById('modalAdd');

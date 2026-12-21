@@ -5,7 +5,7 @@ import {
   AlertTriangle, CheckCircle, Loader2, Mail, Send, Tag as TagIcon, Users, Eye, Ban, CalendarClock, X,
 } from 'lucide-react'
 import { withBasePath } from '@/lib/url'
-import { campaignPhoto, missingMergeFields, renderMerge, TEST_TAG } from '@/lib/campaign'
+import { campaignButton, campaignPhoto, missingMergeFields, renderMerge, TEST_TAG } from '@/lib/campaign'
 
 interface TagRow { id: string; name: string; color: string | null; count: number }
 interface TemplateRow { id: string; name: string; subject: string | null; body: string | null }
@@ -458,10 +458,17 @@ export default function CampaignsClient({
                    style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}>
                 {renderMerge(body, asMergeContact(previewOf)).split('\n').map((line, i) => {
                   const photo = campaignPhoto(line)
-                  return photo
+                  const button = photo ? null : campaignButton(line)
+                  if (photo) {
                     // eslint-disable-next-line @next/next/no-img-element
-                    ? <img key={i} src={photo.src} alt={photo.alt} className="block w-full max-w-[600px] h-auto rounded my-1" />
-                    : <div key={i}>{line || ' '}</div>
+                    return <img key={i} src={photo.src} alt={photo.alt} className="block w-full max-w-[600px] h-auto rounded my-1" />
+                  }
+                  if (button) {
+                    return <a key={i} href={button.href} target="_blank" rel="noreferrer"
+                              className="inline-block my-1 px-4 py-2 rounded-full text-white font-semibold"
+                              style={{ background: '#c5a55a' }}>{button.label}</a>
+                  }
+                  return <div key={i}>{line || ' '}</div>
                 })}
               </div>
 

@@ -181,6 +181,39 @@ export function campaignPhoto(line: string): { src: string; alt: string } | null
   return { src: PHOTO_ORIGIN + path, alt: (m[2] ?? '').trim() || 'Occasions Box gifts' }
 }
 
+/**
+ * A button in a campaign: a line of its own that reads
+ * [button: /valentines | Shop the Valentine's boxes]
+ *
+ * Same rule as photos, for the same reason: only pages on our own site.
+ */
+const BUTTON_LINE = /^\s*\[button:\s*([^\]|]+?)\s*\|\s*([^\]]+?)\s*\]\s*$/i
+const LINK_PATH = /^\/[A-Za-z0-9/_.#?=&-]*$/
+
+export function campaignButton(line: string): { href: string; label: string } | null {
+  const m = line.match(BUTTON_LINE)
+  if (!m) return null
+  const path = m[1].replace(/^https:\/\/(?:www\.)?occasionsbox\.com(?=\/|$)/i, '') || '/'
+  if (!LINK_PATH.test(path) || path.includes('..')) return null
+  return { href: PHOTO_ORIGIN + path, label: m[2].trim() }
+}
+
+/**
+ * Our own web addresses in running text become links. Anyone else's stay
+ * plain text, for the reason photos are limited to our site. Runs on text
+ * that is already escaped, so the only ampersand it can meet is &amp;.
+ */
+const OWN_URL = /\bhttps:\/\/(?:www\.)?occasionsbox\.com(?:\/[A-Za-z0-9/_.#?=;&-]*)?/gi
+
+function linkOwnUrls(escaped: string): string {
+  return escaped.replace(OWN_URL, (raw) => {
+    // A sentence that ends on the address keeps its full stop outside the link.
+    const trail = raw.match(/[.]+$/)?.[0] ?? ''
+    const url = raw.slice(0, raw.length - trail.length)
+    return `<a href="${url}" style="color:#9a7b35;">${url}</a>${trail}`
+  })
+}
+
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -197,6 +230,10 @@ export function campaignText(body: string, unsubUrl: string): string {
   const text = body
     .split('\n')
     .filter((line) => !campaignPhoto(line))
+    .map((line) => {
+      const button = campaignButton(line)
+      return button ? `${button.label}: ${button.href}` : line
+    })
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
@@ -210,10 +247,18 @@ export function campaignHtml(body: string, unsubUrl: string): string {
   // ends the line instead of adding an empty one.
   const lines = body.split('\n').map((line) => {
     const photo = campaignPhoto(line)
-    return photo
-      ? `<img src="${photo.src}" alt="${escapeHtml(photo.alt)}" width="600" ` +
-          `style="width:100%;max-width:600px;height:auto;border:0;border-radius:4px;vertical-align:top;"/>`
-      : escapeHtml(line)
+    if (photo) {
+      return `<img src="${photo.src}" alt="${escapeHtml(photo.alt)}" width="600" ` +
+        `style="width:100%;max-width:600px;height:auto;border:0;border-radius:4px;vertical-align:top;"/>`
+    }
+    const button = campaignButton(line)
+    if (button) {
+      return `<a href="${button.href}" style="display:inline-block;background:#c5a55a;color:#ffffff;` +
+        `font-family:Arial,sans-serif;font-size:14px;font-weight:bold;letter-spacing:0.06em;` +
+        `text-decoration:none;padding:13px 26px;border-radius:999px;margin:6px 0;">` +
+        `${escapeHtml(button.label)}</a>`
+    }
+    return linkOwnUrls(escapeHtml(line))
   })
   return (
     `<div style="font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.6;color:#211c14;max-width:600px;">` +
