@@ -133,6 +133,76 @@
   };
 
   /* ─── Toast Notifications ─── */
+  /* ─── Campaign attribution ───
+     Remembers how a visitor found us so an inquiry can say so. A visit counts
+     as a new "touch" when the link carries utm_ tags (our campaign links) or
+     arrives from another website. The first touch is kept for 180 days, and
+     the latest one is updated on each tagged or referred visit. Stored only
+     in this browser; it reaches us only inside a submitted inquiry. */
+  var ATTRIBUTION_KEY = 'ob_attribution';
+  var ATTRIBUTION_DAYS = 180;
+
+  function readAttribution() {
+    try {
+      var data = JSON.parse(window.localStorage.getItem(ATTRIBUTION_KEY) || 'null');
+      if (!data || !data.first) return null;
+      if (Date.now() - new Date(data.first.date).getTime() > ATTRIBUTION_DAYS * 864e5) return null;
+      return data;
+    } catch (e) { return null; }
+  }
+
+  function recordAttribution() {
+    var params, touch = null;
+    try { params = new URLSearchParams(window.location.search); } catch (e) { return; }
+    var tags = {};
+    ['source', 'medium', 'campaign', 'content', 'term'].forEach(function (k) {
+      var v = params.get('utm_' + k);
+      if (v) tags[k] = v.slice(0, 80);
+    });
+    var refHost = '';
+    try {
+      if (document.referrer) {
+        refHost = new URL(document.referrer).hostname.replace(/^www\./, '');
+        if (refHost === window.location.hostname.replace(/^www\./, '')) refHost = '';
+      }
+    } catch (e) { refHost = ''; }
+    if (tags.source || tags.campaign) {
+      touch = tags;
+    } else if (refHost) {
+      touch = { source: refHost, medium: 'referral' };
+    }
+    var data = readAttribution();
+    if (!touch && data) return;
+    if (!touch) touch = { source: 'direct' };
+    touch.landing = window.location.pathname;
+    touch.date = new Date().toISOString();
+    if (!data) data = { first: touch };
+    data.last = touch;
+    try { window.localStorage.setItem(ATTRIBUTION_KEY, JSON.stringify(data)); } catch (e) { /* private mode: nothing kept */ }
+  }
+
+  function describeTouch(t) {
+    var parts = [t.source || 'direct'];
+    if (t.medium) parts.push(t.medium);
+    if (t.campaign) parts.push('campaign ' + t.campaign);
+    if (t.content) parts.push(t.content);
+    var when = '';
+    try { when = new Date(t.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) {}
+    return parts.join(' / ') + ' (landed on ' + (t.landing || '/') + (when ? ', ' + when : '') + ')';
+  }
+
+  function attributionLines() {
+    var data = readAttribution();
+    if (!data) return [];
+    var lines = ['Found us via: ' + describeTouch(data.first)];
+    if (data.last && data.last.date !== data.first.date) {
+      lines.push('Latest visit via: ' + describeTouch(data.last));
+    }
+    return lines;
+  }
+
+  recordAttribution();
+
   function showToast(msg, type) {
     var t = document.getElementById('toast');
     if (!t) return;
@@ -1939,6 +2009,8 @@
       '',
       message
     ].filter(function(line) { return line !== null; }).join('\n');
+    var foundVia = attributionLines();
+    if (foundVia.length) description += '\n\n' + foundVia.join('\n');
 
     btn.classList.add('btn-loading');
     btn.textContent = 'Sending...';
