@@ -467,13 +467,13 @@
      name against the catalogue in the CRM, so the names here must match the
      products table exactly. All times are UTC.
      guaranteeBy is the last moment an order is guaranteed to arrive in time:
-     Jan 22, 11:59 pm Eastern is 04:59 on the 23rd. After it the boxes still
+     Jan 28, 11:59 pm Eastern is 04:59 on the 29th. After it the boxes still
      sell, and Add to Cart asks the buyer to accept that delivery by Feb 14
      is not guaranteed. orderBy is when they stop selling: the end of
      Valentine's Day, Eastern. */
-  var VDAY_GUARANTEE_BY = '2027-01-23T04:59:59Z';
+  var VDAY_GUARANTEE_BY = '2027-01-29T04:59:59Z';
   var VDAY_ORDER_BY = '2027-02-15T05:00:00Z';
-  var VDAY_LATE_WARNING = 'Orders placed after January 22 are not guaranteed to arrive by February 14. Do you want to proceed?';
+  var VDAY_LATE_WARNING = 'Orders placed after January 28 are not guaranteed to arrive by February 14. Do you want to proceed?';
   function vdayTier(collection, tier, price, slug, card) {
     return {
       name: collection + ' \u00b7 ' + tier, price: price, seasonal: 'valentines',
@@ -1798,8 +1798,8 @@
     { key: 'valentines', from: '2026-12-01T05:00:00Z', until: '2027-02-15T05:00:00Z',
       href: '/valentines', imgs: ['/assets/img/vday-closed-box-1280w.jpg'],
       eyebrow: "Valentine's Day 2027", title: 'Three ways to say it',
-      open: 'Three collections, each in three sizes from $85. Order by January 22, delivered by February 13.',
-      late: 'Still taking orders, but orders placed after January 22 are not guaranteed to arrive by February 14.',
+      open: 'Three collections, each in three sizes from $85. Pre-order by January 28, delivered by February 13.',
+      late: 'Still taking orders, but orders placed after January 28 are not guaranteed to arrive by February 14.',
       closed: 'Online orders have closed. Contact us and we will do our best to fit you in.',
       lateAt: VDAY_GUARANTEE_BY, closeAt: VDAY_ORDER_BY, cta: "Shop Valentine's" },
     { key: 'new-hire', from: '2027-02-15T05:00:00Z', until: '2027-04-01T04:00:00Z',
