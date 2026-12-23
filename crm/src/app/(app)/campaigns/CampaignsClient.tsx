@@ -5,7 +5,7 @@ import {
   AlertTriangle, CheckCircle, Loader2, Mail, Send, Tag as TagIcon, Users, Eye, Ban, CalendarClock, X,
 } from 'lucide-react'
 import { withBasePath } from '@/lib/url'
-import { campaignButton, campaignPhoto, missingMergeFields, renderMerge, TEST_TAG } from '@/lib/campaign'
+import { campaignButton, campaignPhoto, campaignSegments, missingMergeFields, renderMerge, TEST_TAG } from '@/lib/campaign'
 
 interface TagRow { id: string; name: string; color: string | null; count: number }
 interface TemplateRow { id: string; name: string; subject: string | null; body: string | null }
@@ -468,7 +468,17 @@ export default function CampaignsClient({
                               className="inline-block my-1 px-4 py-2 rounded-full text-white font-semibold"
                               style={{ background: '#c5a55a' }}>{button.label}</a>
                   }
-                  return <div key={i}>{line || ' '}</div>
+                  return (
+                    <div key={i}>
+                      {line
+                        ? campaignSegments(line).map((seg, j) =>
+                            seg.href
+                              ? <a key={j} href={seg.href} target="_blank" rel="noreferrer"
+                                   className="underline" style={{ color: '#9a7b35' }}>{seg.text}</a>
+                              : <span key={j}>{seg.text}</span>)
+                        : ' '}
+                    </div>
+                  )
                 })}
               </div>
 

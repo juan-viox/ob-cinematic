@@ -199,6 +199,33 @@ export function campaignButton(line: string): { href: string; label: string } | 
 }
 
 /**
+ * A word or phrase linked inside a sentence, written the way most editors do:
+ * "Here is our [lookbook](/valentines-lookbook.pdf)."
+ *
+ * Same rule as buttons: only pages and files on our own site. A link to
+ * anywhere else is left exactly as typed, so the preview shows it and
+ * somebody notices.
+ */
+const INLINE_LINK = /\[([^\[\]]+)\]\(([^()\s]+)\)/g
+
+export type CampaignSegment = { text: string; href?: string }
+
+export function campaignSegments(line: string): CampaignSegment[] {
+  const out: CampaignSegment[] = []
+  let last = 0
+  for (const m of line.matchAll(INLINE_LINK)) {
+    const path = m[2].replace(/^https:\/\/(?:www\.)?occasionsbox\.com(?=\/|$)/i, '') || '/'
+    if (!LINK_PATH.test(path) || path.includes('..')) continue
+    const at = m.index ?? 0
+    if (at > last) out.push({ text: line.slice(last, at) })
+    out.push({ text: m[1], href: PHOTO_ORIGIN + path })
+    last = at + m[0].length
+  }
+  if (last < line.length || out.length === 0) out.push({ text: line.slice(last) })
+  return out
+}
+
+/**
  * Our own web addresses in running text become links. Anyone else's stay
  * plain text, for the reason photos are limited to our site. Runs on text
  * that is already escaped, so the only ampersand it can meet is &amp;.
@@ -232,7 +259,10 @@ export function campaignText(body: string, unsubUrl: string): string {
     .filter((line) => !campaignPhoto(line))
     .map((line) => {
       const button = campaignButton(line)
-      return button ? `${button.label}: ${button.href}` : line
+      if (button) return `${button.label}: ${button.href}`
+      return campaignSegments(line)
+        .map((seg) => (seg.href ? `${seg.text} (${seg.href})` : seg.text))
+        .join('')
     })
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -258,7 +288,13 @@ export function campaignHtml(body: string, unsubUrl: string): string {
         `text-decoration:none;padding:13px 26px;border-radius:999px;margin:6px 0;">` +
         `${escapeHtml(button.label)}</a>`
     }
-    return linkOwnUrls(escapeHtml(line))
+    return campaignSegments(line)
+      .map((seg) =>
+        seg.href
+          ? `<a href="${seg.href}" style="color:#9a7b35;text-decoration:underline;">${escapeHtml(seg.text)}</a>`
+          : linkOwnUrls(escapeHtml(seg.text)),
+      )
+      .join('')
   })
   return (
     `<div style="font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.6;color:#211c14;max-width:600px;">` +
