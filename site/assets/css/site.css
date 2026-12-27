@@ -2368,7 +2368,7 @@ body:not(.home) .nav.scrolled .nav-logo img { height: 38px; }
 /* ═══ Lightbox, product thumbnails and sharing ═══ */
 
 /* The photograph is the product, so say it is clickable. */
-.modal-img, .pd-gallery img { cursor: zoom-in; }
+.modal-img, .pd-gallery img, .vd-img { cursor: zoom-in; }
 
 .lightbox {
   position: fixed; inset: 0; z-index: 3000;
@@ -2648,7 +2648,7 @@ body.lightbox-open { overflow: hidden; }
 }
 .vd-flip .vd-figure { order: 2; }
 .vd-figure { margin: 0; position: sticky; top: 108px; }
-.vd-figure img { display: block; width: 100%; height: auto; border-radius: 16px; background: var(--bg-alt); }
+.vd-figure .vd-img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 16px; background: var(--bg-alt); }
 .vd-figure figcaption { margin-top: 10px; font-size: 12px; color: var(--muted); }
 .vd-name { font-family: var(--serif); font-size: clamp(30px, 4vw, 42px); font-weight: 400; line-height: 1.12; margin: 0 0 8px; }
 .vd-line { font-size: 16px; color: var(--text-light); margin: 0 0 14px; font-style: italic; }
