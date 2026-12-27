@@ -505,6 +505,45 @@
     vdayTier('Sweet Thanks', 'Luxe', 165, 'sweet-thanks', 'Sweet Thanks')
   ];
 
+  /* New hire and realtor closing gifts: sold all year from their own pages,
+     never in the main shop grid. Same rules as above: one product per size,
+     named exactly as in the CRM products table, and the same four pictures in
+     the same order. */
+  function giftTier(line, collection, tier, price, card) {
+    var base = '/assets/img/' + line + '-' + collection.toLowerCase().replace(/ /g, '-');
+    var open = base + '-' + tier.toLowerCase();
+    return {
+      name: collection + ' \u00b7 ' + tier, price: price, card: card,
+      img: open + '-960w.jpg',
+      images: [
+        { src: open + '-960w.jpg', alt: 'the box open' },
+        { src: open + '-sheet-1080w.jpg', alt: 'a closer look at every item inside' },
+        { src: '/assets/img/gift-closed-taupe-960w.jpg', alt: 'the box closed and tied with ribbon' },
+        { src: base + '-compare-1080w.jpg', alt: 'what the Sweet, Signature and Luxe sizes each include' }
+      ]
+    };
+  }
+  seasonalProducts = seasonalProducts.concat([
+    giftTier('nh', 'Sharp Start', 'Sweet', 119, 'Welcome to the Team'),
+    giftTier('nh', 'Sharp Start', 'Signature', 165, 'Welcome to the Team'),
+    giftTier('nh', 'Sharp Start', 'Luxe', 235, 'Welcome to the Team'),
+    giftTier('nh', 'Warm Welcome', 'Sweet', 95, 'Welcome Aboard'),
+    giftTier('nh', 'Warm Welcome', 'Signature', 159, 'Welcome Aboard'),
+    giftTier('nh', 'Warm Welcome', 'Luxe', 265, 'Welcome Aboard'),
+    giftTier('nh', 'Go For It', 'Sweet', 105, 'Happy First Day'),
+    giftTier('nh', 'Go For It', 'Signature', 155, 'Happy First Day'),
+    giftTier('nh', 'Go For It', 'Luxe', 225, 'Happy First Day'),
+    giftTier('rl', 'Fresh Start', 'Sweet', 99, 'Welcome Home'),
+    giftTier('rl', 'Fresh Start', 'Signature', 179, 'Welcome Home'),
+    giftTier('rl', 'Fresh Start', 'Luxe', 260, 'Welcome Home'),
+    giftTier('rl', 'Home Sweet Home', 'Sweet', 125, 'Welcome Home'),
+    giftTier('rl', 'Home Sweet Home', 'Signature', 195, 'Welcome Home'),
+    giftTier('rl', 'Home Sweet Home', 'Luxe', 269, 'Welcome Home'),
+    giftTier('rl', 'Settled In', 'Sweet', 115, 'Welcome Home'),
+    giftTier('rl', 'Settled In', 'Signature', 199, 'Welcome Home'),
+    giftTier('rl', 'Settled In', 'Luxe', 269, 'Welcome Home')
+  ]);
+
   function seasonOpen(product) {
     return !product.orderBy || Date.now() < Date.parse(product.orderBy);
   }
@@ -672,7 +711,8 @@
 
   /* Each seasonal collection has its own printed card, offered with that
      collection only. */
-  var SEASON_CARDS = ["Be Mine", "Love You, Friend", "Sweet Thanks"];
+  var SEASON_CARDS = ["Be Mine", "Love You, Friend", "Sweet Thanks",
+    "Welcome to the Team", "Welcome Aboard", "Happy First Day"];
 
   function isValidCard(value) {
     return value === BLANK_CARD || CARD_MESSAGES.indexOf(value) !== -1 ||
@@ -696,7 +736,7 @@
   }
 
   function cardOptionsHtml(selected, lead) {
-    var opts = (lead ? [lead] : []).concat(CARD_MESSAGES, [BLANK_CARD]);
+    var opts = (lead ? [lead] : []).concat(CARD_MESSAGES.filter(function(m) { return m !== lead; }), [BLANK_CARD]);
     if (selected && opts.indexOf(selected) === -1) opts.unshift(selected);
     return '<option value="">Choose your card</option>' +
       opts.map(function(m) {
@@ -1821,9 +1861,15 @@
       closed: 'Online orders have closed. Contact us and we will do our best to fit you in.',
       lateAt: VDAY_GUARANTEE_BY, closeAt: VDAY_ORDER_BY, cta: "Shop Valentine's" },
     { key: 'new-hire', from: '2027-02-15T05:00:00Z', until: '2027-04-01T04:00:00Z',
-      href: null, eyebrow: 'Welcome Gifts for New Hires' },
+      href: '/new-hire-gifts', imgs: ['/assets/img/gift-closed-taupe-960w.jpg'],
+      eyebrow: 'Welcome Gifts for New Hires', title: 'Make day one feel like a celebration',
+      open: 'Three welcome boxes, each in three sizes from $95. Hand-packed in New Jersey with a handwritten card.',
+      cta: 'Shop new hire gifts' },
     { key: 'realtor', from: '2027-04-01T04:00:00Z', until: '2027-07-01T04:00:00Z',
-      href: null, eyebrow: 'Welcome Home Gifts for Realtor Clients' }
+      href: '/realtor-gifts', imgs: ['/assets/img/gift-closed-taupe-960w.jpg'],
+      eyebrow: 'Welcome Home Gifts for Realtor Clients', title: 'Welcome them home',
+      open: 'Three closing gifts, each in three sizes from $99. Hand-packed in New Jersey with a handwritten card.',
+      cta: 'Shop closing gifts' }
   ];
 
   function currentSeason() {
@@ -1843,7 +1889,7 @@
       band.innerHTML =
         '<a class="season-band-inner" href="' + season.href + '">' +
           '<span class="season-band-imgs">' + (season.imgs || []).map(function(src) {
-            return '<img src="' + src + '" alt="Grey Occasions Box gift box tied with a light pink satin bow" width="1280" height="960" loading="lazy">';
+            return '<img src="' + src + '" alt="Gray Occasions Box gift box tied with a satin bow" width="1280" height="960" loading="lazy">';
           }).join('') + '</span>' +
           '<span class="season-band-text">' +
             '<span class="section-label">' + escapeHtml(season.eyebrow) + '</span>' +
