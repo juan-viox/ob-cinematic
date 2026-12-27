@@ -474,13 +474,23 @@
   var VDAY_GUARANTEE_BY = '2027-01-28T18:00:00Z';
   var VDAY_ORDER_BY = '2027-02-15T05:00:00Z';
   var VDAY_LATE_WARNING = 'Orders placed after 1 PM Eastern on January 28 are not guaranteed to arrive by February 14. Do you want to proceed?';
+  /* Each size shows four pictures, in this order: the box open, the
+     sheet with a close view of every item in that size, the box closed, and
+     the chart comparing what each size includes. */
   function vdayTier(collection, tier, price, slug, card) {
+    var base = '/assets/img/vday-' + slug;
+    var open = base + '-' + tier.toLowerCase();
     return {
       name: collection + ' \u00b7 ' + tier, price: price, seasonal: 'valentines',
       orderBy: VDAY_ORDER_BY, guaranteeBy: VDAY_GUARANTEE_BY,
       lateWarning: VDAY_LATE_WARNING, card: card,
-      img: '/assets/img/vday-' + slug + '-' + tier.toLowerCase() + '-960w.jpg',
-      images: ['/assets/img/vday-' + slug + '-' + tier.toLowerCase() + '-960w.jpg']
+      img: open + '-960w.jpg',
+      images: [
+        { src: open + '-960w.jpg', alt: 'the box open' },
+        { src: open + '-sheet-1080w.jpg', alt: 'a closer look at every item inside' },
+        { src: '/assets/img/vday-closed-960w.jpg', alt: 'the box closed and tied with ribbon' },
+        { src: base + '-compare-1080w.jpg', alt: 'what the Sweet, Signature and Luxe sizes each include' }
+      ]
     };
   }
   var seasonalProducts = [
@@ -573,7 +583,7 @@
   /* Thumbnails load the 160px "-thumb" copy instead of the full photo; see
      thumbFor() in tools/build-pages.mjs, which checks every one exists. */
   function thumbFor(src) {
-    return String(src).replace(/-(1500|750|500)w\.jpg$/, '-thumb.jpg');
+    return String(src).replace(/-(1500|1080|960|750|500)w\.jpg$/, '-thumb.jpg');
   }
 
   function paintGallery(main, strip, cls, images, onShow) {
@@ -1745,6 +1755,9 @@
     var tiers = root.querySelectorAll('.vd-tier');
     var img = root.querySelector('.vd-img');
     var price = root.querySelector('.vd-price');
+    var strip = root.querySelector('.vd-thumbs');
+    var shots = [];
+    var shotAt = 0;
     var chosen = null;
     function choose(btn) {
       var product = findProduct(btn.dataset.product) ||
@@ -1756,7 +1769,11 @@
         b.classList.toggle('active', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
-      if (img) { img.src = product.img; img.alt = btn.dataset.alt || img.alt; }
+      /* Someone comparing sheets stays on the sheet when they change size. */
+      var keep = shotAt;
+      shots = galleryFor(product, null);
+      var show = paintGallery(img, strip, 'pd-thumb', shots, function(i) { shotAt = i; });
+      if (keep && keep < shots.length) show(keep);
       if (price) price.textContent = '$' + product.price.toFixed(2);
       root.querySelectorAll('[data-tier-only]').forEach(function(el) {
         el.hidden = el.dataset.tierOnly.split(' ').indexOf(btn.dataset.tier) === -1;
@@ -1765,6 +1782,7 @@
     tiers.forEach(function(b) { b.addEventListener('click', function() { choose(b); }); });
     var start = root.querySelector('.vd-tier.active') || tiers[0];
     if (start) choose(start);
+    if (img) img.addEventListener('click', function() { openLightbox(shots, shotAt, img); });
 
     var add = root.querySelector('.vd-add');
     if (!add) return;

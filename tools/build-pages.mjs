@@ -312,7 +312,7 @@ function makersIn(name) {
    most of a product page's weight. site.js thumbFor() makes the same swap
    for the strip it repaints; the build fails if a thumb is missing. */
 function thumbFor(src) {
-  const t = src.replace(/-(1500|750|500)w\.jpg$/, '-thumb.jpg');
+  const t = src.replace(/-(1500|1080|960|750|500)w\.jpg$/, '-thumb.jpg');
   if (t === src) return src;
   try { statSync(join(ROOT, 'site', t)); } catch {
     throw new Error(`missing thumbnail ${t}; regenerate the -thumb.jpg files`);
