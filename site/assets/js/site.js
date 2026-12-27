@@ -488,7 +488,7 @@
       images: [
         { src: open + '-960w.jpg', alt: 'the box open' },
         { src: open + '-sheet-1080w.jpg', alt: 'a closer look at every item inside' },
-        { src: base + '-closed-960w.jpg', alt: 'the box closed and tied with ribbon' },
+        { src: '/assets/img/vday-closed-960w.jpg', alt: 'the box closed and tied with ribbon' },
         { src: base + '-compare-1080w.jpg', alt: 'what the Sweet, Signature and Luxe sizes each include' }
       ]
     };
