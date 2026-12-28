@@ -516,9 +516,9 @@
       name: collection + ' \u00b7 ' + tier, price: price, card: card,
       img: open + '-960w.jpg',
       images: [
-        { src: open + '-960w.jpg', alt: 'the box open' },
+        { src: open + '-960w.jpg', large: open + '-1600w.jpg', alt: 'the box open' },
         { src: open + '-sheet-1080w.jpg', alt: 'a closer look at every item inside' },
-        { src: '/assets/img/gift-closed-taupe-960w.jpg', alt: 'the box closed and tied with ribbon' },
+        { src: '/assets/img/gift-closed-taupe-960w.jpg', large: '/assets/img/gift-closed-taupe-1600w.jpg', alt: 'the box closed and tied with ribbon' },
         { src: base + '-compare-1080w.jpg', alt: 'what the Sweet, Signature and Luxe sizes each include' }
       ]
     };
@@ -588,6 +588,7 @@
       var alt = typeof entry === 'string' ? '' : (entry && entry.alt) || '';
       return {
         src: src,
+        large: (entry && entry.large) || '',
         alt: alt ? label + ', ' + alt : (i === 0 ? label + ' gift box' : label + ' gift box, another view')
       };
     }).filter(function(img) { return img.src; });
@@ -629,6 +630,15 @@
     if (!main || !images.length) return function() {};
 
     var show = function(i) {
+      /* A photograph with a 1600px copy offers it to sharp screens; one
+         without must not keep the previous picture's srcset. */
+      if (images[i].large) {
+        main.sizes = '(max-width: 900px) 100vw, 640px';
+        main.srcset = images[i].src + ' 960w, ' + images[i].large + ' 1600w';
+      } else {
+        main.removeAttribute('srcset');
+        main.removeAttribute('sizes');
+      }
       main.src = images[i].src;
       main.alt = images[i].alt;
       if (strip) {
@@ -958,7 +968,7 @@
     var lb = lightbox;
     var img = lb.images[lb.at];
     if (!img) return;
-    lb.img.src = img.src;
+    lb.img.src = img.large || img.src;
     lb.img.alt = img.alt;
     lb.caption.textContent = lb.images.length > 1
       ? img.alt + ' (' + (lb.at + 1) + ' of ' + lb.images.length + ')'
