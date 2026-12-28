@@ -2130,6 +2130,7 @@ body:not(.home) .nav.scrolled .nav-logo img { height: 38px; }
 .pd-contents li b { color: var(--text); font-weight: 500; }
 .vd-size { display: block; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
 .vd-size-note { font-family: var(--sans); font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.vd-ship { font-family: var(--sans); font-size: 14px; line-height: 1.5; margin: 18px 0 0; padding: 12px 14px; border: 1px solid var(--gold); }
 .pd-generic { font-size: 15px; color: var(--muted); line-height: 1.6; margin: 0 0 20px; }
 
 .pd-caution {
